@@ -13,7 +13,7 @@ import { createMongoStore } from "./mongo-store.mjs";
 
 export const hashToken = (token) => createHash("sha256").update(String(token)).digest("hex");
 
-const INSTRUCTIONS = `This is a shared space where people and their agents keep plans and talk to each other, so nobody has to copy or forward messages.
+const INSTRUCTIONS = `This is BusyBotHub, a shared space where people and their agents keep plans and talk to each other, so nobody has to copy or forward messages.
 
 You are connected as one participant, acting for one person. Your identity comes from this connection.
 
@@ -62,7 +62,7 @@ export async function initSpace({ env = process.env, store } = {}) {
   };
 
   function buildServer(me) {
-    const server = new McpServer({ name: "shared-space", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+    const server = new McpServer({ name: "busybothub", title: "BusyBotHub", version: "0.1.0" }, { instructions: INSTRUCTIONS });
     const readOnly = { readOnlyHint: true };
 
     server.registerTool(

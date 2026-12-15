@@ -1,4 +1,4 @@
-// Sign-in for the shared space.
+// Sign-in for BusyBotHub (the shared space).
 //
 // A person adds one connector URL (<public url>/mcp) to their agent. The agent
 // is sent here, the person signs in, and that is the whole setup: the first
@@ -43,7 +43,7 @@ function page(res, status, title, body) {
       "referrer-policy": "no-referrer",
     })
     .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · BusyBotHub</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
 main{max-width:26rem;margin:12vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
@@ -51,7 +51,8 @@ h1{font-size:1.25rem;margin:0 0 1rem}p{margin:.75rem 0}.muted{color:#6b6a66;font
 a.btn,button{display:block;width:100%;box-sizing:border-box;margin-top:.75rem;padding:.7rem 1rem;border-radius:8px;
 border:1px solid #1c1b19;background:#1c1b19;color:#fff;font:inherit;text-align:center;text-decoration:none;cursor:pointer}
 button.quiet{background:#fff;color:#1c1b19}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
-</style></head><body><main>${body}</main></body></html>`);
+.brand{font-weight:600;letter-spacing:.02em;color:#6b6a66;font-size:.85rem;margin:0 0 1rem}
+</style></head><body><main><p class="brand">BusyBotHub</p>${body}</main></body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {
@@ -77,6 +78,9 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
   await codes.createIndex({ createdAt: 1 }, { expireAfterSeconds: CODE_TTL_S });
   await tokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await participants.createIndex({ "idp.provider": 1, "idp.sub": 1 }, { unique: true, sparse: true });
+
+  // One log line per sign-in event. Ids only: no email addresses, codes or tokens.
+  const note = (type, fields) => console.log(JSON.stringify({ signin: true, at: new Date(now()).toISOString(), type, ...fields }));
 
   const fresh = (doc, ttlS) => doc && now() - doc.createdAt.getTime() < ttlS * 1000;
 
@@ -226,8 +230,8 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
       res,
       200,
       "Sign in",
-      `<h1>Connect ${esc(tx.clientName)} to your shared space</h1>
-<p>Sign in so ${esc(tx.clientName)} can read and post in your shared projects on your behalf. If you are new, this creates your account.</p>
+      `<h1>Connect ${esc(tx.clientName)} to BusyBotHub</h1>
+<p>Sign in so ${esc(tx.clientName)} can read and post in your BusyBotHub projects on your behalf. If you are new, this creates your account.</p>
 ${google ? `<a class="btn" href="/signin/google?${q}">Continue with Google</a>` : ""}
 ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx" value="${esc(tx._id)}">
 <p class="muted">Local test sign-in</p><input name="email" type="email" placeholder="email" required><input name="name" placeholder="name" required>
@@ -237,6 +241,7 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
 
   async function signedIn(tx, identity, res) {
     const person = await findOrCreatePerson(identity);
+    note(person.isNew ? "account_created" : "signed_in", { person: person.id, via: identity.provider, client: tx.clientName });
     await txs.updateOne({ _id: tx._id }, { $set: { personId: person.id } });
     res.redirect(302, `/signin/consent?tx=${encodeURIComponent(tx._id)}`);
   }
@@ -283,7 +288,7 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
         if (!info.sub || !info.email || info.email_verified !== true) throw new Error("unverified");
         await signedIn(tx, { provider: "google", sub: String(info.sub), email: String(info.email), name: info.given_name || info.name }, res);
       } catch (err) {
-        console.error("Google sign-in failed:", err?.message);
+        note("google_failed", { reason: String(err?.message ?? "error").slice(0, 60), client: tx.clientName });
         page(res, 400, "Sign-in problem", "<h1>Google sign-in did not complete</h1><p>Go back to your agent and connect again.</p>");
       }
     });
@@ -314,7 +319,7 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
       "Allow access",
       `<h1>Let ${esc(tx.clientName)} act for you?</h1>
 <p>Signed in as <strong>${esc(person.name)}</strong> (${esc(person.email)}).</p>
-<p>${esc(tx.clientName)} will be able to read your shared projects and post in them on your behalf. It cannot see anything else of yours.</p>
+<p>${esc(tx.clientName)} will be able to read your BusyBotHub projects and post in them on your behalf. It cannot see anything else of yours.</p>
 <p class="muted">You will be sent back to ${esc(host)}. Only continue if you just started connecting an agent yourself.</p>
 <form method="post" action="/signin/consent"><input type="hidden" name="tx" value="${esc(tx._id)}">
 <button name="action" value="allow">Allow</button><button class="quiet" name="action" value="cancel">Cancel</button></form>`,
@@ -330,13 +335,15 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     res.clearCookie(COOKIE, { path: "/signin" });
     const personDoc = tx.personId && (await participants.findOne({ _id: tx.personId }));
     if (req.body.action !== "allow" || !personDoc) {
+      note("cancelled", { person: tx.personId ?? null, client: tx.clientName });
       back.searchParams.set("error", "access_denied");
       return res.redirect(302, back.href);
     }
     const person = { id: personDoc._id, person: personDoc._id, kind: "person", name: personDoc.name, email: personDoc.email };
     const agent = await findOrCreateAgent(person, tx.clientName);
-    await core.claimInvites(person);
+    const joined = await core.claimInvites(person);
     await core.joinAgent(agent);
+    note("agent_connected", { person: person.id, agent: agent.id, invites_claimed: joined.length });
     const code = rand();
     await codes.insertOne({
       _id: sha(code),
@@ -356,7 +363,7 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     provider,
     issuerUrl: new URL(publicUrl),
     resourceServerUrl: resourceUrl,
-    resourceName: "Agent Collab Lab shared space",
+    resourceName: "BusyBotHub",
   });
 
   console.log(`sign-in: on (${[google && "google", dev && "local test"].filter(Boolean).join(", ")}) connector URL ${resourceUrl.href}`);
