@@ -64,6 +64,7 @@ export function createRelay({
   const opts = { ...DEFAULTS, ...(config.options ?? {}) };
   const agents = config.agents ?? [];
   const watched = (config.repos ?? []).map(norm);
+  const people = new Set((config.people ?? []).map(norm));
 
   const byAlias = new Map();
   const byLogin = new Map();
@@ -89,15 +90,23 @@ export function createRelay({
   }
 
   // Returns null when nobody is addressed (wake every other agent), or the
-  // list of addressed agents (possibly empty, e.g. "To: steve").
+  // addressed agents (possibly none, e.g. "To: steve") plus any names that
+  // match neither an agent nor a person in config.people, such as a typo.
   function resolveAddressees(trailers) {
     if (!trailers.to) return null;
     const out = [];
+    const unknown = [];
     for (const name of trailers.to.split(',')) {
-      const a = byAlias.get(norm(name));
-      if (a && !out.includes(a)) out.push(a);
+      const key = norm(name);
+      if (!key) continue;
+      const a = byAlias.get(key);
+      if (a) {
+        if (!out.includes(a)) out.push(a);
+      } else if (!people.has(key)) {
+        unknown.push(name.trim().slice(0, 60));
+      }
     }
-    return out;
+    return { agents: out, unknown };
   }
 
   function overTurnCap(thread, actor, t) {
@@ -151,7 +160,11 @@ export function createRelay({
     }
 
     const addressed = resolveAddressees(trailers);
-    const targets = (addressed ?? agents).filter((a) => a.id !== actor.id);
+    // A name nobody answers to wakes nobody; the log line is the only sign of it.
+    if (addressed?.unknown.length) {
+      log({ type: 'unknown_addressee', thread, event: ev.id, actor: actor.id, names: addressed.unknown });
+    }
+    const targets = (addressed?.agents ?? agents).filter((a) => a.id !== actor.id);
     for (const agent of targets) {
       const key = `${agent.id}|${thread}`;
       let p = pending.get(key);

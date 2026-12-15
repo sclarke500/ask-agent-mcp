@@ -1,5 +1,6 @@
 {
   "repos": ["sclarke500/agent-collab-lab"],
+  "people": ["steve"],
   "options": {
     "coalesceMs": 90000,
     "retryDelaysMs": [60000, 240000, 600000],
