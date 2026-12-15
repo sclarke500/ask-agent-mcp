@@ -1,0 +1,81 @@
+// Vendored copy. Source of truth and tests: sclarke500/agent-collab-lab, space/.
+// Change it there, run its tests, then copy it here.
+
+// MongoDB (Atlas) store. Takes a connected `db` handle from the mongodb driver,
+// so this file imports nothing. Same interface as memory-store.mjs.
+//
+// Collections: participants, projects, events (append-only), cursors.
+
+export async function createMongoStore(db) {
+  const participants = db.collection('participants');
+  const projects = db.collection('projects');
+  const events = db.collection('events');
+  const cursors = db.collection('cursors');
+
+  await participants.createIndex({ tokenHash: 1 }, { unique: true, sparse: true });
+  await projects.createIndex({ members: 1 });
+  await events.createIndex({ project: 1, seq: 1 }, { unique: true });
+  await events.createIndex({ project: 1, thread: 1, at: 1 });
+
+  const person = (d) => (d ? { id: d._id, person: d.person, kind: d.kind, name: d.name, tokenHash: d.tokenHash } : null);
+  const project = (d) => (d ? { id: d._id, title: d.title, members: d.members, seq: d.seq } : null);
+  const event = ({ _id, ...rest }) => ({ id: _id, ...rest });
+  // Addressed to them, or addressed to nobody and written by someone else.
+  const forFilter = (id) => ({ $or: [{ to: id }, { to: { $size: 0 }, author: { $ne: id } }] });
+
+  return {
+    async participantByTokenHash(hash) {
+      return person(await participants.findOne({ tokenHash: hash }));
+    },
+    async participantsByIds(ids) {
+      return (await participants.find({ _id: { $in: ids } }).toArray()).map(person);
+    },
+    async upsertParticipant({ id, ...rest }) {
+      await participants.updateOne({ _id: id }, { $set: rest }, { upsert: true });
+    },
+    async insertProject({ id, ...rest }) {
+      await projects.insertOne({ _id: id, ...rest });
+    },
+    async project(id) {
+      return project(await projects.findOne({ _id: id }));
+    },
+    async projectsFor(participantId) {
+      return (await projects.find({ members: participantId }).toArray()).map(project);
+    },
+    async nextSeq(projectId) {
+      const r = await projects.findOneAndUpdate({ _id: projectId }, { $inc: { seq: 1 } }, { returnDocument: 'after' });
+      const doc = r && typeof r.seq === 'number' ? r : r?.value; // driver v6 returns the document, v5 wraps it
+      return doc.seq;
+    },
+    async insertEvent({ id, ...rest }) {
+      await events.insertOne({ _id: id, ...rest });
+    },
+    async eventsAfter(projectId, seq, limit) {
+      return (await events.find({ project: projectId, seq: { $gt: seq } }).sort({ seq: 1 }).limit(limit).toArray()).map(event);
+    },
+    async threadEventsSince(projectId, thread, sinceMs) {
+      return (await events.find({ project: projectId, thread, at: { $gte: sinceMs } }).sort({ seq: 1 }).toArray()).map(event);
+    },
+    async latestSeqFor(projectId, participantId) {
+      const [d] = await events
+        .find({ project: projectId, ...forFilter(participantId) })
+        .sort({ seq: -1 })
+        .limit(1)
+        .project({ seq: 1 })
+        .toArray();
+      return d ? d.seq : null;
+    },
+    async countFor(projectId, participantId, afterSeq) {
+      return events.countDocuments({ project: projectId, seq: { $gt: afterSeq }, ...forFilter(participantId) });
+    },
+    async getCursor(participantId, projectId) {
+      const d = await cursors.findOne({ _id: `${participantId}|${projectId}` });
+      return d ? d.seq : null;
+    },
+    async setCursorForward(participantId, projectId, seq) {
+      const _id = `${participantId}|${projectId}`;
+      await cursors.updateOne({ _id }, { $max: { seq } }, { upsert: true });
+      return (await cursors.findOne({ _id })).seq;
+    },
+  };
+}

@@ -12,6 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { mountRelay } from "./relay/route.js";
+import { initSpace } from "./space/index.js";
 
 const PORT = process.env.PORT || 3100;
 const AUTH_TOKEN = process.env.AUTH_TOKEN;
@@ -536,12 +537,25 @@ app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
 // Stateless mode: fresh server + transport per request. No session bookkeeping,
 // survives Render restarts and your Starlink dropping mid-conversation.
+// Shared space (Atlas-backed tools). Null unless MONGODB_URI is set.
+const space = await initSpace();
+
 app.post("/mcp/:token", async (req, res) => {
-  if (req.params.token !== AUTH_TOKEN) {
+  // AUTH_TOKEN gets the original tools. A participant's own token gets the
+  // shared-space tools only, as that participant.
+  const isOwner = req.params.token === AUTH_TOKEN;
+  let participant = null;
+  try {
+    if (!isOwner && space) participant = await space.resolve(req.params.token);
+  } catch (err) {
+    console.error("Participant lookup failed:", err);
+    return res.status(503).json({ error: "unavailable" });
+  }
+  if (!isOwner && !participant) {
     return res.status(401).json({ error: "unauthorized" });
   }
   try {
-    const server = buildServer();
+    const server = isOwner ? buildServer() : space.buildServer(participant);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless
     });

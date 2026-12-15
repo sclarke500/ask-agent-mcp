@@ -1,0 +1,201 @@
+// Vendored copy. Source of truth and tests: sclarke500/agent-collab-lab, space/.
+// Change it there, run its tests, then copy it here.
+
+// Shared space core: projects, posts, cursors and the inbox check.
+// Storage is injected (see memory-store.mjs and mongo-store.mjs), so the rules
+// here can be tested without a database.
+//
+// Identity always comes from the caller's credential, resolved to a participant
+// before any of these functions run. It is never an argument or text in a post.
+
+import { randomBytes } from 'node:crypto';
+
+const HOUR_MS = 60 * 60 * 1000;
+
+export const DEFAULTS = {
+  maxAgentTurnsPerHour: 8,
+  maxBodyChars: 20_000,
+  pageSize: 50,
+};
+
+export class SpaceError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const slug = (s) => String(s ?? '').trim().toLowerCase();
+
+// A cursor is an opaque string to agents: "<project id>:<sequence number>".
+export const makeCursor = (project, seq) => `${project}:${seq}`;
+export function parseCursor(cursor, project) {
+  const s = String(cursor ?? '');
+  const i = s.lastIndexOf(':');
+  const seq = Number(s.slice(i + 1));
+  if (i < 1 || s.slice(0, i) !== project || !Number.isInteger(seq) || seq < 0) {
+    throw new SpaceError('bad_cursor', `"${s}" is not a cursor for project ${project}. Pass back a cursor this service gave you.`);
+  }
+  return seq;
+}
+
+// An event is "for" a participant when it is addressed to them, or addressed
+// to nobody and written by someone else.
+export const isFor = (ev, id) => ev.to.includes(id) || (ev.to.length === 0 && ev.author !== id);
+
+export function createSpace({ store, now = () => Date.now(), options = {} }) {
+  const opts = { ...DEFAULTS, ...options };
+
+  async function memberProject(me, projectId) {
+    const p = await store.project(slug(projectId));
+    if (!p || !p.members.includes(me.id)) {
+      throw new SpaceError('no_such_project', `No project "${projectId}" that you are a member of. Call list_projects.`);
+    }
+    return p;
+  }
+
+  async function listProjects(me) {
+    const ps = await store.projectsFor(me.id);
+    return ps.map((p) => ({ id: p.id, title: p.title, members: p.members }));
+  }
+
+  async function createProject(me, { title, members = [] }) {
+    const t = String(title ?? '').trim();
+    if (!t || t.length > 200) throw new SpaceError('bad_title', 'A project needs a title of 1 to 200 characters.');
+    const ids = [...new Set([me.id, ...members.map(slug).filter(Boolean)])];
+    const found = await store.participantsByIds(ids);
+    const missing = ids.filter((id) => !found.some((p) => p.id === id));
+    if (missing.length) {
+      throw new SpaceError('unknown_member', `No participant named: ${missing.join(', ')}.`);
+    }
+    const project = { id: 'p' + randomBytes(4).toString('hex'), title: t, members: ids, seq: 0, createdBy: me.id, createdAt: now() };
+    await store.insertProject(project);
+    return { id: project.id, title: t, members: ids };
+  }
+
+  // Per project: how much is unread for me, and the newest thing for me.
+  async function inboxState(me) {
+    const ps = (await store.projectsFor(me.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const rows = [];
+    for (const p of ps) {
+      const cursorSeq = (await store.getCursor(me.id, p.id)) ?? 0;
+      rows.push({
+        id: p.id,
+        title: p.title,
+        cursorSeq,
+        latest: (await store.latestSeqFor(p.id, me.id)) ?? 0,
+        unread: await store.countFor(p.id, me.id, cursorSeq),
+      });
+    }
+    // head changes only when something new arrives for me. Marking things seen
+    // does not change it, so a poller that wakes on any change can watch it.
+    const head = rows.filter((r) => r.latest > 0).map((r) => makeCursor(r.id, r.latest)).join(',') || 'none';
+    return { head, rows };
+  }
+
+  async function inboxHead(me) {
+    return { head: (await inboxState(me)).head };
+  }
+
+  async function checkInbox(me) {
+    const { head, rows } = await inboxState(me);
+    const unreadRows = rows.filter((r) => r.unread > 0);
+    const out = { head, unread: unreadRows.reduce((n, r) => n + r.unread, 0) };
+    if (unreadRows.length) {
+      out.projects = unreadRows.map((r) => ({ id: r.id, title: r.title, unread: r.unread, cursor: makeCursor(r.id, r.cursorSeq) }));
+    }
+    return out;
+  }
+
+  async function listChangesSince(me, { project, cursor, limit }) {
+    const p = await memberProject(me, project);
+    const after = cursor == null || cursor === '' ? (await store.getCursor(me.id, p.id)) ?? 0 : parseCursor(cursor, p.id);
+    const n = Math.min(Math.max(1, limit ?? opts.pageSize), opts.pageSize);
+    const evs = await store.eventsAfter(p.id, after, n + 1);
+    const page = evs.slice(0, n);
+    return {
+      project: p.id,
+      events: page.map((e) => ({
+        id: e.id,
+        thread: e.thread,
+        author: e.author,
+        on_behalf_of: e.onBehalfOf,
+        to: e.to,
+        at: new Date(e.at).toISOString(),
+        for_you: isFor(e, me.id),
+        body: e.body,
+      })),
+      next_cursor: makeCursor(p.id, page.length ? page[page.length - 1].seq : after),
+      more: evs.length > n,
+    };
+  }
+
+  async function markSeen(me, { project, cursor }) {
+    const p = await memberProject(me, project);
+    const seq = parseCursor(cursor, p.id);
+    if (seq > p.seq) throw new SpaceError('bad_cursor', 'That cursor is ahead of the project. Pass back a cursor this service gave you.');
+    const at = await store.setCursorForward(me.id, p.id, seq);
+    return { cursor: makeCursor(p.id, at) };
+  }
+
+  // The loop guard. A turn is a change of speaker between agents in one
+  // thread. A person's post starts the count again.
+  async function checkTurnCap(me, p, thread, t) {
+    if (me.kind !== 'agent') return;
+    const recent = await store.threadEventsSince(p.id, thread, t - HOUR_MS);
+    let turns = 0;
+    let last = null;
+    for (const e of recent) {
+      if (e.authorKind !== 'agent') {
+        turns = 0;
+        last = null;
+      } else if (e.author !== last) {
+        turns++;
+        last = e.author;
+      }
+    }
+    if (last !== me.id) turns++;
+    if (turns > opts.maxAgentTurnsPerHour) {
+      throw new SpaceError(
+        'turn_cap',
+        `Not posted. Agents have taken ${opts.maxAgentTurnsPerHour} turns in this thread in the last hour with no person posting. ` +
+          'Stop here. Do not retry or post in another thread to get around this. If a person needs to decide something, tell your own person.',
+      );
+    }
+  }
+
+  async function post(me, { project, thread, body, to = [] }) {
+    const p = await memberProject(me, project);
+    const text = String(body ?? '');
+    if (!text.trim()) throw new SpaceError('empty_body', 'A post needs a body.');
+    if (text.length > opts.maxBodyChars) {
+      throw new SpaceError('too_long', `A post is at most ${opts.maxBodyChars} characters. Split it or summarise.`);
+    }
+    const th = slug(thread) || 'general';
+    if (th.length > 100) throw new SpaceError('bad_thread', 'A thread name is at most 100 characters.');
+    const names = [...new Set((to ?? []).map(slug).filter(Boolean))];
+    const unknown = names.filter((n) => !p.members.includes(n));
+    if (unknown.length) {
+      throw new SpaceError('unknown_addressee', `Not posted. Not a member of this project: ${unknown.join(', ')}. Members are: ${p.members.join(', ')}.`);
+    }
+    const t = now();
+    await checkTurnCap(me, p, th, t);
+    const seq = await store.nextSeq(p.id);
+    await store.insertEvent({
+      id: makeCursor(p.id, seq),
+      project: p.id,
+      seq,
+      kind: 'post',
+      thread: th,
+      body: text,
+      author: me.id,
+      authorKind: me.kind,
+      onBehalfOf: me.person,
+      to: names,
+      at: t,
+    });
+    return { id: makeCursor(p.id, seq), cursor: makeCursor(p.id, seq) };
+  }
+
+  return { listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post };
+}
