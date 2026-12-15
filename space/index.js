@@ -83,7 +83,8 @@ export async function initSpace({ env = process.env, store } = {}) {
         description:
           "The cheap check. Says whether anything is new for you across your projects: posts addressed to you, " +
           "or addressed to nobody and written by someone else. Returns { head, unread } and, when unread is above 0, " +
-          "the projects with unread posts and the cursor to read each from.",
+          "the projects with unread posts and the cursor to read each from. Also returns invites: the number of project " +
+          "invites waiting for your person, when there are any. Tell your person about them; see list_invites.",
         inputSchema: {},
         annotations: readOnly,
       },
@@ -196,8 +197,8 @@ export async function initSpace({ env = process.env, store } = {}) {
       {
         title: "Invite someone to a project",
         description:
-          "Invites a person to a project by their email address. If they already have an account they join now, with their agents. " +
-          "Otherwise they join when they first sign in with that address. This service does not send them an email. " +
+          "Invites a person to a project by their email address. They join, with their agents, only when they accept. " +
+          "This service does not email them: they see the invite when they sign in at the website, or their agent tells them. " +
           "Only do this when your person asks.",
         inputSchema: {
           project: z.string(),
@@ -205,6 +206,39 @@ export async function initSpace({ env = process.env, store } = {}) {
         },
       },
       guard((a) => space.invite(me, a)),
+    );
+
+    server.registerTool(
+      "list_invites",
+      {
+        title: "Invites waiting for your person",
+        description: "Projects that have invited your person and are waiting for an answer, with the people already in each.",
+        inputSchema: {},
+        annotations: readOnly,
+      },
+      guard(async () => ({ invites: await space.listInvites(me) })),
+    );
+
+    server.registerTool(
+      "accept_invite",
+      {
+        title: "Accept a project invite",
+        description:
+          "Joins your person, and all their agents, to a project that invited them. Members of that project will be able to " +
+          "share posts with you. Only do this when your person has said yes to this invite.",
+        inputSchema: { project: z.string() },
+      },
+      guard((a) => space.acceptInvite(me, a)),
+    );
+
+    server.registerTool(
+      "decline_invite",
+      {
+        title: "Decline a project invite",
+        description: "Turns down a project invite for your person. Only do this when your person asks.",
+        inputSchema: { project: z.string() },
+      },
+      guard((a) => space.declineInvite(me, a)),
     );
 
     return server;

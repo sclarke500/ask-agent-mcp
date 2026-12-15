@@ -9,6 +9,7 @@ import express from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { initSpace } from '../index.js';
 import { createAuth } from '../auth.js';
+import { createWeb } from '../web.js';
 import { createMongoStore } from '../mongo-store.mjs';
 
 const URI = process.env.SPACE_TEST_MONGODB_URI;
@@ -20,6 +21,7 @@ const REDIRECT = 'http://127.0.0.1:9/callback';
 const GOOGLE_USERS = {
   'code-steve': { sub: 'g-1', email: 'Steve@Example.com', email_verified: true, given_name: 'Steve' },
   'code-sis': { sub: 'g-2', email: 'sis@example.com', email_verified: true, given_name: 'Sis' },
+  'code-dad': { sub: 'g-4', email: 'dad@example.com', email_verified: true, given_name: 'Dad' },
   'code-unverified': { sub: 'g-3', email: 'x@example.com', email_verified: false, given_name: 'X' },
 };
 const googleCalls = [];
@@ -56,6 +58,7 @@ before(async () => {
   });
   const app = express();
   auth.mount(app);
+  (await createWeb({ db, core: space.core, store, auth, env: {} })).mount(app);
   app.use(express.json());
   app.post('/mcp', auth.bearer, async (req, res) => {
     const me = await auth.participantFor(req.auth);
@@ -206,11 +209,17 @@ t('an invited person joins the project by signing in, and the two agents can tal
   const steve = (await connect('Claude', 'code-steve')).tokens.access_token;
   const p = await tool(steve, 'create_project', { title: 'Family event' });
   assert.deepEqual(await tool(steve, 'invite', { project: p.id, email: 'sis@example.com' }), {
-    project: p.id, invited: 'sis@example.com', note: 'They will join when they first sign in with this email address.',
+    project: p.id, invited: 'sis@example.com',
+    note: 'They join when they accept it, on the website or through their agent. This service does not email them.',
   });
 
+  // Signing in does not join her: her agent sees the invite and accepts it for her.
   const sis = (await connect('ChatGPT', 'code-sis')).tokens.access_token;
   assert.equal((await tool(sis, 'whoami')).id, 'sis-chatgpt');
+  assert.deepEqual((await tool(sis, 'list_projects')).projects, []);
+  assert.deepEqual(await tool(sis, 'check_inbox'), { head: 'none', unread: 0, invites: 1 });
+  assert.deepEqual((await tool(sis, 'list_invites')).invites, [{ project: p.id, title: 'Family event', people: ['Steve'] }]);
+  assert.deepEqual((await tool(sis, 'accept_invite', { project: p.id })).joined, ['sis', 'sis-chatgpt']);
   const listed = await tool(sis, 'list_projects');
   assert.equal(listed.projects.length, 1);
   assert.ok(listed.projects[0].members.some((m) => m.id === 'sis-chatgpt' && m.acts_for === 'sis'));
@@ -254,6 +263,107 @@ t('the agent name on the sign-in page is escaped', async () => {
 
 t('a made-up or revoked token is refused', async () => {
   assert.deepEqual(await tool('not-a-token', 'whoami'), { http: 401 });
+});
+
+// ---- the website ---------------------------------------------------------
+
+// Signs in to the website as a browser would. Returns the session cookie.
+async function webSignIn(googleCode) {
+  const start = await get('/signin/web');
+  assert.equal(start.status, 302);
+  const signin = start.headers.get('location');
+  const tx = new URLSearchParams(signin.split('?')[1]).get('tx');
+  const pageRes = await get(signin);
+  assert.match(await pageRes.text(), /Sign in to BusyBotHub/);
+  const cookie = pageRes.headers.get('set-cookie').split(';')[0];
+  const cb = await get(`/signin/google/callback?code=${googleCode}&state=${tx}`, cookie);
+  assert.equal(cb.status, 302);
+  assert.equal(cb.headers.get('location'), '/home');
+  const session = cb.headers.getSetCookie().find((c) => c.startsWith('bbh_session=')).split(';')[0];
+  assert.match(cb.headers.getSetCookie().find((c) => c.startsWith('bbh_session=')), /HttpOnly/);
+  return session;
+}
+const home = async (session) => (await get('/home', session)).text();
+const csrfOf = (html) => /name="csrf" value="([^"]+)"/.exec(html)[1];
+
+t('the home and privacy pages are public; the hub page needs a sign-in', async () => {
+  const landing = await get('/');
+  assert.equal(landing.status, 200);
+  assert.match(await landing.text(), /http:\/\/127\.0\.0\.1:3207\/mcp/);
+  assert.equal((await get('/privacy')).status, 200);
+  const r = await get('/home');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), '/');
+  assert.equal((await get('/home', 'bbh_session=made-up')).status, 302);
+});
+
+t('a person with no agent can sign in on the website and accept an invite there', async () => {
+  const steve = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const p = await tool(steve, 'create_project', { title: 'Garden <plans>' });
+  await tool(steve, 'invite', { project: p.id, email: 'dad@example.com' });
+
+  const dad = await webSignIn('code-dad');
+  let html = await home(dad);
+  assert.match(html, /Dad's hub/);
+  assert.match(html, /Garden &lt;plans&gt;/);
+  assert.ok(!html.includes('<plans>'), 'titles are escaped');
+  assert.match(html, /value="accept"/);
+
+  // A form posted without this page's token is refused.
+  const forged = await postForm('/home/invites', { project: p.id, action: 'accept' }, dad);
+  assert.equal(forged.status, 403);
+  assert.ok(!(await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
+
+  const ok = await postForm('/home/invites', { project: p.id, action: 'accept', csrf: csrfOf(html) }, dad);
+  assert.equal(ok.status, 303);
+  html = await home(dad);
+  assert.match(html, /No invites waiting/);
+  assert.match(html, /action="\/home\/leave"/);
+  assert.ok((await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
+
+  // Leaving takes him out again.
+  assert.equal((await postForm('/home/leave', { project: p.id, csrf: csrfOf(html) }, dad)).status, 303);
+  assert.ok(!(await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
+});
+
+t('a person can rename and disconnect their own agents, and nobody else\'s', async () => {
+  const chatgpt = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
+  const steve = await webSignIn('code-steve');
+  let html = await home(steve);
+  assert.match(html, /steve-chatgpt/);
+
+  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'rename', name: '  Grok   Bot ', csrf: csrfOf(html) }, steve);
+  assert.equal((await tool(chatgpt, 'whoami')).name, 'Grok Bot');
+  // Connecting again keeps the chosen name.
+  const again = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
+  assert.equal((await tool(again, 'whoami')).name, 'Grok Bot');
+
+  // Someone else cannot touch it.
+  const dad = await webSignIn('code-dad');
+  const dadCsrf = csrfOf(await home(dad));
+  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'rename', name: 'Hacked', csrf: dadCsrf }, dad);
+  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: dadCsrf }, dad);
+  assert.equal((await tool(again, 'whoami')).name, 'Grok Bot');
+
+  // Disconnecting signs the agent out and takes it out of projects.
+  const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
+  assert.ok((await tool(claude, 'list_projects')).projects.every((p) => p.members.some((m) => m.id === 'steve-chatgpt')));
+  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: csrfOf(html) }, steve);
+  assert.deepEqual(await tool(again, 'whoami'), { http: 401 });
+  assert.ok((await tool(claude, 'list_projects')).projects.every((p) => !p.members.some((m) => m.id === 'steve-chatgpt')));
+  assert.ok(!(await home(steve)).includes('steve-chatgpt'));
+
+  // Connecting it again brings it back into the person's projects.
+  const back = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
+  assert.ok((await tool(back, 'list_projects')).projects.length > 0);
+});
+
+t('signing out ends the session', async () => {
+  const steve = await webSignIn('code-steve');
+  const html = await home(steve);
+  assert.equal((await postForm('/signout', {}, steve)).status, 403);
+  assert.equal((await postForm('/signout', { csrf: csrfOf(html) }, steve)).status, 303);
+  assert.equal((await get('/home', steve)).status, 302);
 });
 
 t('the local test sign-in cannot be switched on for a public address', async () => {

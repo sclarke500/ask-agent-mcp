@@ -14,6 +14,7 @@ import { z } from "zod";
 import { mountRelay } from "./relay/route.js";
 import { initSpace } from "./space/index.js";
 import { createAuth } from "./space/auth.js";
+import { createWeb } from "./space/web.js";
 
 const PORT = process.env.PORT || 3100;
 const AUTH_TOKEN = process.env.AUTH_TOKEN;
@@ -541,7 +542,11 @@ app.get("/healthz", (_req, res) => res.json({ ok: true }));
 const space = await initSpace();
 // Sign-in for the shared space. Null unless a public URL and a sign-in provider are set.
 const auth = space?.db ? await createAuth({ db: space.db, core: space.core, store: space.store }) : null;
-if (auth) auth.mount(app);
+if (auth) {
+  auth.mount(app);
+  // The website: home page, privacy page, and each person's own hub page.
+  (await createWeb({ db: space.db, core: space.core, store: space.store, auth })).mount(app);
+}
 
 async function serve(req, res, server) {
   try {

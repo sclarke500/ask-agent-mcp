@@ -27,12 +27,12 @@ const COOKIE = "acl_signin";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const rand = (n = 32) => randomBytes(n).toString("base64url");
-const esc = (s) =>
+export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 
-function page(res, status, title, body) {
+export function page(res, status, title, body, { wide = false } = {}) {
   res
     .status(status)
     .set({
@@ -46,13 +46,18 @@ function page(res, status, title, body) {
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · BusyBotHub</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
-main{max-width:26rem;margin:12vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
+main{max-width:26rem;margin:8vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
 h1{font-size:1.25rem;margin:0 0 1rem}p{margin:.75rem 0}.muted{color:#6b6a66;font-size:.9rem}
 a.btn,button{display:block;width:100%;box-sizing:border-box;margin-top:.75rem;padding:.7rem 1rem;border-radius:8px;
 border:1px solid #1c1b19;background:#1c1b19;color:#fff;font:inherit;text-align:center;text-decoration:none;cursor:pointer}
-button.quiet{background:#fff;color:#1c1b19}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
+button.quiet{background:#fff;color:#1c1b19}
+main.wide{max-width:42rem}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid #e6e4df}
+ul{padding-left:1.1rem;margin:.5rem 0}li{margin:.35rem 0}code{background:#f1efea;padding:.1rem .35rem;border-radius:4px;font-size:.9em;word-break:break-all}
+.row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}.row form{margin:0}.row .grow{flex:1;min-width:10rem}
+.row button,.row a.btn{width:auto;margin:0;padding:.4rem .8rem;font-size:.9rem}.row input{width:auto;margin:0;padding:.4rem;font-size:.9rem}
+a{color:#1c1b19}.brand a{color:inherit;text-decoration:none}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
 .brand{font-weight:600;letter-spacing:.02em;color:#6b6a66;font-size:.85rem;margin:0 0 1rem}
-</style></head><body><main><p class="brand">BusyBotHub</p>${body}</main></body></html>`);
+</style></head><body><main${wide ? ' class="wide"' : ""}><p class="brand"><a href="/">BusyBotHub</a></p>${body}</main></body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {
@@ -191,7 +196,8 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
     const id = `${person.id}-${slug}`;
     await participants.updateOne(
       { _id: id },
-      { $set: { person: person.id, kind: "agent", name: clientName }, $setOnInsert: { createdAt: new Date(now()) } },
+      // The name is set once: the person may have renamed the agent since.
+      { $set: { person: person.id, kind: "agent" }, $unset: { disconnectedAt: "" }, $setOnInsert: { name: clientName, createdAt: new Date(now()) } },
       { upsert: true },
     );
     return { id, person: person.id, kind: "agent", name: clientName };
@@ -201,6 +207,14 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
 
   const router = express.Router();
   const form = express.urlencoded({ extended: false });
+  const hooks = { webSignedIn: (_person, res) => res.redirect(302, "/") };
+
+  // Starts a sign-in to the website itself.
+  router.get("/signin/web", async (_req, res) => {
+    const tx = rand();
+    await txs.insertOne({ _id: tx, web: true, clientName: "the BusyBotHub website", createdAt: new Date(now()) });
+    res.redirect(302, `/signin?tx=${tx}`);
+  });
   const cookieOf = (req) => /(?:^|;\s*)acl_signin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "";
 
   // Loads a half-finished sign-in and checks it belongs to this browser.
@@ -230,8 +244,11 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
       res,
       200,
       "Sign in",
-      `<h1>Connect ${esc(tx.clientName)} to BusyBotHub</h1>
-<p>Sign in so ${esc(tx.clientName)} can read and post in your BusyBotHub projects on your behalf. If you are new, this creates your account.</p>
+      (tx.web
+        ? `<h1>Sign in to BusyBotHub</h1><p>See your projects, invites and connected agents. If you are new, this creates your account.</p>`
+        : `<h1>Connect ${esc(tx.clientName)} to BusyBotHub</h1>
+<p>Sign in so ${esc(tx.clientName)} can read and post in your BusyBotHub projects on your behalf. If you are new, this creates your account.</p>`) +
+        `
 ${google ? `<a class="btn" href="/signin/google?${q}">Continue with Google</a>` : ""}
 ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx" value="${esc(tx._id)}">
 <p class="muted">Local test sign-in</p><input name="email" type="email" placeholder="email" required><input name="name" placeholder="name" required>
@@ -242,6 +259,12 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
   async function signedIn(tx, identity, res) {
     const person = await findOrCreatePerson(identity);
     note(person.isNew ? "account_created" : "signed_in", { person: person.id, via: identity.provider, client: tx.clientName });
+    if (tx.web) {
+      // A sign-in to the website, not an agent connecting: no consent step, no code.
+      await txs.deleteOne({ _id: tx._id });
+      res.clearCookie(COOKIE, { path: "/signin" });
+      return hooks.webSignedIn(person, res);
+    }
     await txs.updateOne({ _id: tx._id }, { $set: { personId: person.id } });
     res.redirect(302, `/signin/consent?tx=${encodeURIComponent(tx._id)}`);
   }
@@ -341,9 +364,8 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     }
     const person = { id: personDoc._id, person: personDoc._id, kind: "person", name: personDoc.name, email: personDoc.email };
     const agent = await findOrCreateAgent(person, tx.clientName);
-    const joined = await core.claimInvites(person);
     await core.joinAgent(agent);
-    note("agent_connected", { person: person.id, agent: agent.id, invites_claimed: joined.length });
+    note("agent_connected", { person: person.id, agent: agent.id });
     const code = rand();
     await codes.insertOne({
       _id: sha(code),
@@ -369,6 +391,10 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
   console.log(`sign-in: on (${[google && "google", dev && "local test"].filter(Boolean).join(", ")}) connector URL ${resourceUrl.href}`);
 
   return {
+    hooks,
+    publicUrl,
+    connectorUrl: resourceUrl.href,
+    secureCookies: publicUrl.startsWith("https:"),
     mount(app) {
       app.use(oauth);
       app.use(router);

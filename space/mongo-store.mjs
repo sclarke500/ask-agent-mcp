@@ -41,10 +41,14 @@ export async function createMongoStore(db) {
       return person(await participants.findOne({ kind: 'person', email }));
     },
     async participantsByPerson(personId) {
-      return (await participants.find({ person: personId }).toArray()).map(person);
+      // An agent the person has disconnected is no longer part of their circle.
+      return (await participants.find({ person: personId, disconnectedAt: { $exists: false } }).toArray()).map(person);
     },
     async addMembers(projectId, ids) {
       await projects.updateOne({ _id: projectId }, { $addToSet: { members: { $each: ids } } });
+    },
+    async removeMembers(projectId, ids) {
+      await projects.updateOne({ _id: projectId }, { $pull: { members: { $in: ids } } });
     },
     async addInvite(projectId, email) {
       await projects.updateOne({ _id: projectId }, { $addToSet: { invites: email } });

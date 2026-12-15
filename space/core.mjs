@@ -109,6 +109,8 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     if (unreadRows.length) {
       out.projects = unreadRows.map((r) => ({ id: r.id, title: r.title, unread: r.unread, cursor: makeCursor(r.id, r.cursorSeq) }));
     }
+    const invites = (await listInvites(me)).length;
+    if (invites) out.invites = invites;
     return out;
   }
 
@@ -209,33 +211,69 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     return (await store.participantsByPerson(personId)).map((x) => x.id);
   }
 
-  // Invites someone by email. If they already have an account they join now,
-  // with their agents; otherwise they join when they first sign in.
+  const NOTE = 'They join when they accept it, on the website or through their agent. This service does not email them.';
+
+  // The person a participant is or acts for, with their email address.
+  async function personOf(me) {
+    return (await store.participantsByIds([me.person]))[0] ?? null;
+  }
+
+  // Invites someone by email. Nobody joins a project without accepting:
+  // joining means other people's posts reach your agents.
   async function invite(me, { project, email }) {
     const p = await memberProject(me, project);
     const addr = slug(email);
     if (!EMAIL.test(addr) || addr.length > 254) throw new SpaceError('bad_email', 'That does not look like an email address.');
     const existing = await store.personByEmail(addr);
-    if (existing) {
-      const ids = await circleOf(existing.id);
-      await store.addMembers(p.id, ids);
-      return { project: p.id, joined: ids };
-    }
+    if (existing && p.members.includes(existing.id)) return { project: p.id, already_member: existing.id };
     await store.addInvite(p.id, addr);
-    return { project: p.id, invited: addr, note: 'They will join when they first sign in with this email address.' };
+    return { project: p.id, invited: addr, note: NOTE };
   }
 
-  // Called when a person signs in: joins them, and their agents, to every
-  // project that invited their email address.
-  async function claimInvites(person) {
-    if (!person.email) return [];
+  // Projects that have invited this participant's person and are waiting on an answer.
+  async function listInvites(me) {
+    const person = await personOf(me);
+    if (!person?.email) return [];
     const ps = await store.projectsInviting(slug(person.email));
-    const ids = await circleOf(person.id);
-    for (const p of ps) {
-      await store.addMembers(p.id, ids);
-      await store.removeInvite(p.id, slug(person.email));
+    const who = new Map((await store.participantsByIds([...new Set(ps.flatMap((p) => p.members))])).map((x) => [x.id, x]));
+    return ps.map((p) => ({
+      project: p.id,
+      title: p.title,
+      people: p.members.map((id) => who.get(id)).filter((x) => x?.kind === 'person').map((x) => x.name),
+    }));
+  }
+
+  async function invitedProject(me, projectId) {
+    const person = await personOf(me);
+    const p = await store.project(slug(projectId));
+    const email = slug(person?.email);
+    if (!p || !email || !(await store.projectsInviting(email)).some((x) => x.id === p.id)) {
+      throw new SpaceError('no_such_invite', `No invite to "${projectId}" waiting for you. Call list_invites.`);
     }
-    return ps.map((p) => p.id);
+    return { p, person, email };
+  }
+
+  // Accepting brings in the whole circle: the person and all their agents.
+  async function acceptInvite(me, { project }) {
+    const { p, person, email } = await invitedProject(me, project);
+    const ids = await circleOf(person.id);
+    await store.addMembers(p.id, ids);
+    await store.removeInvite(p.id, email);
+    return { project: p.id, title: p.title, joined: ids.sort() };
+  }
+
+  async function declineInvite(me, { project }) {
+    const { p, email } = await invitedProject(me, project);
+    await store.removeInvite(p.id, email);
+    return { project: p.id, declined: true };
+  }
+
+  // Leaving takes the whole circle out. Posts already made stay.
+  async function leaveProject(me, { project }) {
+    const p = await memberProject(me, project);
+    const ids = await circleOf(me.person);
+    await store.removeMembers(p.id, ids);
+    return { project: p.id, left: ids.sort() };
   }
 
   // Called when a person connects a new agent: it joins the projects its
@@ -246,5 +284,8 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     return ps.map((p) => p.id);
   }
 
-  return { listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post, invite, claimInvites, joinAgent };
+  return {
+    listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post,
+    invite, listInvites, acceptInvite, declineInvite, leaveProject, joinAgent,
+  };
 }
