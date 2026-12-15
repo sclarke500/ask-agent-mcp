@@ -108,7 +108,7 @@ export async function initSpace({ env = process.env, store } = {}) {
       "list_projects",
       {
         title: "List my projects",
-        description: "The projects you are a member of, with their members.",
+        description: "The projects you are a member of, with their members, and any email addresses invited that have not answered yet.",
         inputSchema: {},
         annotations: readOnly,
       },
@@ -121,6 +121,8 @@ export async function initSpace({ env = process.env, store } = {}) {
           projects: projects.map((p) => ({
             id: p.id,
             title: p.title,
+            // Email addresses invited and not yet answered.
+            ...(p.invites?.length ? { invited_waiting: p.invites } : {}),
             members: p.members.map((id) => {
               const x = who.get(id);
               return x ? { id, name: x.name, kind: x.kind, ...(x.kind === "agent" ? { acts_for: x.person } : {}) } : { id };

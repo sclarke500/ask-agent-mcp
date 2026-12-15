@@ -19,10 +19,11 @@ export async function createMongoStore(db) {
   await participants.createIndex({ email: 1 }, { sparse: true });
   await events.createIndex({ project: 1, seq: 1 }, { unique: true });
   await events.createIndex({ project: 1, thread: 1, at: 1 });
+  await cursors.createIndex({ project: 1 });
 
   const person = (d) =>
     d ? { id: d._id, person: d.person, kind: d.kind, name: d.name, email: d.email, tokenHash: d.tokenHash } : null;
-  const project = (d) => (d ? { id: d._id, title: d.title, members: d.members, seq: d.seq } : null);
+  const project = (d) => (d ? { id: d._id, title: d.title, members: d.members, seq: d.seq, invites: d.invites ?? [] } : null);
   const event = ({ _id, ...rest }) => ({ id: _id, ...rest });
   // Addressed to them, or addressed to nobody and written by someone else.
   const forFilter = (id) => ({ $or: [{ to: id }, { to: { $size: 0 }, author: { $ne: id } }] });
@@ -46,6 +47,13 @@ export async function createMongoStore(db) {
     },
     async addMembers(projectId, ids) {
       await projects.updateOne({ _id: projectId }, { $addToSet: { members: { $each: ids } } });
+    },
+    async deleteProject(projectId) {
+      await projects.deleteOne({ _id: projectId });
+      await events.deleteMany({ project: projectId });
+      // Older cursors carry the project only in their id ("<participant>|<project>").
+      const tail = new RegExp(`\\|${projectId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+      await cursors.deleteMany({ $or: [{ project: projectId }, { _id: tail }] });
     },
     async removeMembers(projectId, ids) {
       await projects.updateOne({ _id: projectId }, { $pull: { members: { $in: ids } } });
@@ -100,7 +108,7 @@ export async function createMongoStore(db) {
     },
     async setCursorForward(participantId, projectId, seq) {
       const _id = `${participantId}|${projectId}`;
-      await cursors.updateOne({ _id }, { $max: { seq } }, { upsert: true });
+      await cursors.updateOne({ _id }, { $max: { seq }, $set: { project: projectId } }, { upsert: true });
       return (await cursors.findOne({ _id })).seq;
     },
   };

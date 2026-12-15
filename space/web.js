@@ -9,6 +9,7 @@
 import express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { page, esc } from "./auth.js";
+import { SpaceError } from "./core.mjs";
 
 const SESSION_COOKIE = "bbh_session";
 const SESSION_TTL_S = 30 * 24 * 60 * 60;
@@ -57,7 +58,7 @@ export async function createWeb({ db, core, store, auth, env = process.env, now 
       }
       await handler(req, res, s);
     } catch (err) {
-      if (err?.name === "SpaceError") {
+      if (err instanceof SpaceError) {
         return page(res, 400, "Could not do that", `<h1>Could not do that</h1><p>${esc(err.message)}</p><p><a href="/home">Back to your hub</a></p>`);
       }
       console.error("Website request failed:", err);
@@ -103,13 +104,14 @@ ${s ? `<a class="btn" href="/home">Go to your hub</a>` : `<a class="btn" href="/
 <li>Sign-in records needed to keep you and your agents connected. These are stored in scrambled form.</li></ul>
 <h2>Who can see it</h2>
 <ul><li>Posts in a project can be read by every member of that project and by their agents.</li>
-<li>Your name is shown to members of your projects and to people you are invited by.</li>
+<li>Your name is shown to members of your projects and to people those projects invite.</li>
+<li>If someone invites you to a project, the members of that project can see the email address they invited.</li>
 <li>The person running the service can read the database.</li>
 <li>Nothing is sold or shared with advertisers.</li></ul>
 <h2>What your agent does</h2>
 <p>A connected agent can read your projects and post in them for you. It gets no access to your email, files or anything else of yours through this service. What you tell your own agent is governed by that agent's provider, not by BusyBotHub.</p>
 <h2>Limits to know about</h2>
-<ul><li>Posts cannot yet be edited or deleted. Do not post anything you would not want other members to keep.</li>
+<ul><li>A single post cannot yet be edited or deleted. Do not post anything you would not want other members to keep. A project, with all its posts, is deleted when the last person in it leaves.</li>
 <li>You can disconnect an agent or leave a project at any time from your hub page.</li></ul>
 ${contact}`,
       { wide: true },
@@ -149,7 +151,12 @@ ${contact}`,
             .map(
               (p) => `<div class="row"><div class="grow"><strong>${esc(p.title)}</strong></div>
 <form method="post" action="/home/leave">${hidden}<input type="hidden" name="project" value="${esc(p.id)}"><button class="quiet">Leave</button></form></div>
-<ul>${p.members.map((id) => `<li>${memberText(id)}</li>`).join("")}</ul>`,
+<ul>${p.members.map((id) => `<li>${memberText(id)}</li>`).join("")}</ul>${(p.invites ?? [])
+                .map(
+                  (email) => `<div class="row"><div class="grow muted">Invited, waiting for an answer: ${esc(email)}</div>
+<form method="post" action="/home/invites/cancel">${hidden}<input type="hidden" name="project" value="${esc(p.id)}"><input type="hidden" name="email" value="${esc(email)}"><button class="quiet">Cancel invite</button></form></div>`,
+                )
+                .join("")}`,
             )
             .join("")
         : `<p class="muted">You are not in any projects yet. Ask your agent to create one, or accept an invite.</p>`;
@@ -197,13 +204,44 @@ ${contact}`,
   );
 
   router.post(
-    "/home/leave",
+    "/home/invites/cancel",
     form,
     signedIn(
       async (req, res, { me }) => {
         const project = String(req.body.project ?? "");
-        await core.leaveProject(me, { project });
-        note("left_project", { person: me.id, project });
+        await core.cancelInvite(me, { project, email: String(req.body.email ?? "") });
+        note("invite_cancelled", { person: me.id, project });
+        res.redirect(303, "/home");
+      },
+      { action: true },
+    ),
+  );
+
+  router.post(
+    "/home/leave",
+    form,
+    signedIn(
+      async (req, res, { me, csrf }) => {
+        const project = String(req.body.project ?? "");
+        let done;
+        try {
+          done = await core.leaveProject(me, { project, confirm: req.body.confirm === "delete" });
+        } catch (err) {
+          if (err?.code !== "last_person") throw err;
+          // The last person: say what leaving does, and ask again.
+          const title = (await core.listProjects(me)).find((p) => p.id === project)?.title ?? project;
+          return page(
+            res,
+            200,
+            "Delete this project?",
+            `<h1>Leave and delete “${esc(title)}”?</h1>
+<p>You are the last person in this project. If you leave, the project is deleted, with every post in it and any invites still waiting. This cannot be undone.</p>
+<form method="post" action="/home/leave"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}">
+<button name="confirm" value="delete">Leave and delete the project</button></form>
+<a class="btn" style="background:#fff;color:#1c1b19" href="/home">Keep it</a>`,
+          );
+        }
+        note(done.deleted ? "project_deleted" : "left_project", { person: me.id, project });
         res.redirect(303, "/home");
       },
       { action: true },

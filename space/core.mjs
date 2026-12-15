@@ -56,7 +56,8 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
 
   async function listProjects(me) {
     const ps = await store.projectsFor(me.id);
-    return ps.map((p) => ({ id: p.id, title: p.title, members: p.members }));
+    // invites: email addresses invited and not yet answered. Members can see them.
+    return ps.map((p) => ({ id: p.id, title: p.title, members: p.members, ...(p.invites?.length ? { invites: p.invites } : {}) }));
   }
 
   async function createProject(me, { title, members = [] }) {
@@ -268,10 +269,31 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     return { project: p.id, declined: true };
   }
 
-  // Leaving takes the whole circle out. Posts already made stay.
-  async function leaveProject(me, { project }) {
+  // A member can withdraw an invite that has not been answered.
+  async function cancelInvite(me, { project, email }) {
+    const p = await memberProject(me, project);
+    const addr = slug(email);
+    if (!(p.invites ?? []).includes(addr)) throw new SpaceError('no_such_invite', `No invite for "${email}" waiting on that project.`);
+    await store.removeInvite(p.id, addr);
+    return { project: p.id, cancelled: addr };
+  }
+
+  // Leaving takes the whole circle out. Posts already made stay, unless this
+  // is the last person: a project nobody is in could never be reached again,
+  // except by someone holding an old invite. So the last person leaving
+  // deletes it, with its posts and invites, and must say so with confirm.
+  async function leaveProject(me, { project, confirm = false }) {
     const p = await memberProject(me, project);
     const ids = await circleOf(me.person);
+    const rest = p.members.filter((id) => !ids.includes(id));
+    const peopleLeft = (await store.participantsByIds(rest)).filter((x) => x.kind === 'person').length;
+    if (peopleLeft === 0) {
+      if (!confirm) {
+        throw new SpaceError('last_person', 'You are the last person in this project. Leaving deletes it, with all its posts and invites. Confirm to go ahead.');
+      }
+      await store.deleteProject(p.id);
+      return { project: p.id, left: ids.sort(), deleted: true };
+    }
     await store.removeMembers(p.id, ids);
     return { project: p.id, left: ids.sort() };
   }
@@ -286,6 +308,6 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
 
   return {
     listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post,
-    invite, listInvites, acceptInvite, declineInvite, leaveProject, joinAgent,
+    invite, listInvites, acceptInvite, declineInvite, cancelInvite, leaveProject, joinAgent,
   };
 }

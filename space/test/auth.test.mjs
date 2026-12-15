@@ -326,6 +326,43 @@ t('a person with no agent can sign in on the website and accept an invite there'
   assert.ok(!(await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 });
 
+t('members see who is invited and can cancel; the last person leaving must confirm the delete', async () => {
+  const agent = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const p = await tool(agent, 'create_project', { title: 'Short lived' });
+  await tool(agent, 'post', { project: p.id, body: 'a post that should go' });
+  await tool(agent, 'invite', { project: p.id, email: 'dad@example.com' });
+  await tool(agent, 'invite', { project: p.id, email: 'aunt@example.com' });
+  assert.deepEqual((await tool(agent, 'list_projects')).projects.find((x) => x.id === p.id).invited_waiting, ['dad@example.com', 'aunt@example.com']);
+
+  const steve = await webSignIn('code-steve');
+  let html = await home(steve);
+  assert.match(html, /Invited, waiting for an answer: aunt@example\.com/);
+  const csrf = csrfOf(html);
+
+  // Someone outside the project cannot cancel its invites.
+  const dad = await webSignIn('code-dad');
+  const outside = await postForm('/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf: csrfOf(await home(dad)) }, dad);
+  assert.equal(outside.status, 400);
+
+  assert.equal((await postForm('/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf }, steve)).status, 303);
+  html = await home(steve);
+  assert.ok(!html.includes('aunt@example.com'));
+  assert.match(html, /waiting for an answer: dad@example\.com/);
+
+  // Leave: a warning first, and nothing is deleted yet.
+  const warn = await postForm('/home/leave', { project: p.id, csrf }, steve);
+  assert.equal(warn.status, 200);
+  assert.match(await warn.text(), /You are the last person in this project/);
+  assert.ok((await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
+
+  // Confirmed: the project, its posts and dad's invite are gone.
+  assert.equal((await postForm('/home/leave', { project: p.id, csrf, confirm: 'delete' }, steve)).status, 303);
+  assert.ok(!(await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
+  assert.match((await tool(agent, 'list_changes_since', { project: p.id })).error, /no_such_project/);
+  assert.ok(!(await home(dad)).includes('Short lived'));
+  assert.equal(await db.collection('events').countDocuments({ project: p.id }), 0);
+});
+
 t('a person can rename and disconnect their own agents, and nobody else\'s', async () => {
   const chatgpt = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
   const steve = await webSignIn('code-steve');

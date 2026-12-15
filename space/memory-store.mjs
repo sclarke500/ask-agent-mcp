@@ -32,6 +32,11 @@ export function createMemoryStore({ participants = [] } = {}) {
       const p = projects.get(projectId);
       for (const id of ids) if (!p.members.includes(id)) p.members.push(id);
     },
+    async deleteProject(projectId) {
+      projects.delete(projectId);
+      for (let i = events.length - 1; i >= 0; i--) if (events[i].project === projectId) events.splice(i, 1);
+      for (const key of [...cursors.keys()]) if (key.endsWith(`|${projectId}`)) cursors.delete(key);
+    },
     async removeMembers(projectId, ids) {
       const p = projects.get(projectId);
       p.members = p.members.filter((id) => !ids.includes(id));

@@ -234,13 +234,57 @@ for (const backend of backends) {
     assert.deepEqual(await space.listProjects(sis), []);
   });
 
-  t('leaving a project takes the person and their agents out', async () => {
-    const { space, p: project } = await setup();
-    await space.post(claude, { project, body: 'before leaving' });
-    const r = await space.leaveProject(claude, { project });
-    assert.deepEqual(r.left, ['claude-code', 'grok', 'steve']);
+  t('leaving a project takes the person and their agents out; the others stay', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const sis = { id: 'sis', person: 'sis', kind: 'person', name: 'Sis', email: 'sis@example.com' };
+    await store.upsertParticipant(sis);
+    const p = (await space.createProject(steve, { title: 'x' })).id;
+    await space.invite(steve, { project: p, email: 'sis@example.com' });
+    await space.acceptInvite(sis, { project: p });
+    await space.post(claude, { project: p, body: 'before leaving' });
+    assert.deepEqual(await space.leaveProject(claude, { project: p }), { project: p, left: ['claude-code', 'grok', 'steve'] });
     assert.deepEqual(await space.listProjects(steve), []);
-    await rejects(space.post(grok, { project, body: 'still here?' }), 'no_such_project');
+    await rejects(space.post(grok, { project: p, body: 'still here?' }), 'no_such_project');
+    assert.equal((await space.listChangesSince(sis, { project: p })).events.length, 1, 'the posts stay for those who remain');
+  });
+
+  t('the last person leaving must confirm, and that deletes the project, posts and invites', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const sis = { id: 'sis', person: 'sis', kind: 'person', name: 'Sis', email: 'sis@example.com' };
+    await store.upsertParticipant(sis);
+    const p = (await space.createProject(steve, { title: 'x' })).id;
+    await space.post(steve, { project: p, body: 'the wifi name is ...' });
+    await space.markSeen(claude, { project: p, cursor: `${p}:1` });
+    await space.invite(steve, { project: p, email: 'sis@example.com' });
+
+    await rejects(space.leaveProject(steve, { project: p }), 'last_person');
+    assert.equal((await space.listProjects(steve)).length, 1, 'nothing happens without confirm');
+
+    assert.deepEqual(await space.leaveProject(steve, { project: p, confirm: true }), { project: p, left: ['claude-code', 'grok', 'steve'], deleted: true });
+    assert.deepEqual(await space.listProjects(steve), []);
+    assert.deepEqual(await space.listInvites(sis), [], 'an old invite no longer leads anywhere');
+    await rejects(space.acceptInvite(sis, { project: p }), 'no_such_invite');
+    assert.equal(await store.project(p), null);
+    assert.deepEqual(await store.eventsAfter(p, 0, 10), []);
+    assert.equal(await store.getCursor('claude-code', p), null);
+  });
+
+  t('members can see who is invited, and withdraw an invite', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const sis = { id: 'sis', person: 'sis', kind: 'person', name: 'Sis', email: 'sis@example.com' };
+    await store.upsertParticipant(sis);
+    const p = (await space.createProject(steve, { title: 'x' })).id;
+    assert.equal((await space.listProjects(steve))[0].invites, undefined);
+    await space.invite(claude, { project: p, email: 'sis@example.com' });
+    assert.deepEqual((await space.listProjects(grok))[0].invites, ['sis@example.com']);
+    await rejects(space.cancelInvite(outsider, { project: p, email: 'sis@example.com' }), 'no_such_project');
+    await rejects(space.cancelInvite(steve, { project: p, email: 'nobody@example.com' }), 'no_such_invite');
+    assert.deepEqual(await space.cancelInvite(steve, { project: p, email: 'Sis@Example.com' }), { project: p, cancelled: 'sis@example.com' });
+    assert.deepEqual(await space.listInvites(sis), []);
+    assert.equal((await space.listProjects(steve))[0].invites, undefined);
   });
 
   t('a newly connected agent joins the projects its person is in', async () => {
