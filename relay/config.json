@@ -4,7 +4,7 @@
   "options": {
     "coalesceMs": 90000,
     "retryDelaysMs": [60000, 240000, 600000],
-    "maxAgentTurnsPerHour": 5
+    "maxAgentTurnsPerHour": 8
   },
   "agents": [
     {

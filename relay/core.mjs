@@ -13,7 +13,7 @@ const DAY_MS = 24 * HOUR_MS;
 export const DEFAULTS = {
   coalesceMs: 90_000,
   retryDelaysMs: [60_000, 240_000, 600_000],
-  maxAgentTurnsPerHour: 5,
+  maxAgentTurnsPerHour: 8,
   requestTimeoutMs: 15_000,
 };
 
