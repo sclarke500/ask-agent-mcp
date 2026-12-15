@@ -10,6 +10,8 @@ export function createMemoryStore({ participants = [] } = {}) {
   const projects = new Map();
   const events = [];
   const cursors = new Map();
+  const cards = new Map();
+  const registry = new Map();
   const copy = (x) => (x ? structuredClone(x) : x);
 
   return {
@@ -32,8 +34,40 @@ export function createMemoryStore({ participants = [] } = {}) {
       const p = projects.get(projectId);
       for (const id of ids) if (!p.members.includes(id)) p.members.push(id);
     },
+    async nextCardNumber(projectId) {
+      const p = projects.get(projectId);
+      p.cardSeq = (p.cardSeq ?? 0) + 1;
+      return p.cardSeq;
+    },
+    async insertCard(card) {
+      cards.set(`${card.project}:${card.id}`, copy(card));
+    },
+    async card(projectId, cardId) {
+      return copy(cards.get(`${projectId}:${cardId}`) ?? null);
+    },
+    async cardsFor(projectId) {
+      return [...cards.values()].filter((c) => c.project === projectId).map(copy);
+    },
+    // Saves only if the stored card is still at expectRev.
+    async replaceCard(card, expectRev) {
+      const key = `${card.project}:${card.id}`;
+      if (cards.get(key)?.rev !== expectRev) return false;
+      cards.set(key, copy(card));
+      return true;
+    },
+    async upsertRegistry(entry) {
+      registry.set(`${entry.project}|${entry.key}`, copy(entry));
+    },
+    async registryFor(projectId) {
+      return [...registry.values()].filter((e) => e.project === projectId).map(copy);
+    },
+    async removeRegistry(projectId, key) {
+      return registry.delete(`${projectId}|${key}`);
+    },
     async deleteProject(projectId) {
       projects.delete(projectId);
+      for (const k of [...cards.keys()]) if (k.startsWith(`${projectId}:`)) cards.delete(k);
+      for (const k of [...registry.keys()]) if (k.startsWith(`${projectId}|`)) registry.delete(k);
       for (let i = events.length - 1; i >= 0; i--) if (events[i].project === projectId) events.splice(i, 1);
       for (const key of [...cursors.keys()]) if (key.endsWith(`|${projectId}`)) cursors.delete(key);
     },

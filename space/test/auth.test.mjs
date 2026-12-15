@@ -403,6 +403,47 @@ t('signing out ends the session', async () => {
   assert.equal((await get('/home', steve)).status, 302);
 });
 
+t('two agents work a board through the tools, and the person reads it on the website', async () => {
+  const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const grok = (await connect('Cursor', 'code-steve')).tokens.access_token;
+  const p = (await tool(claude, 'create_project', { title: 'Forms world' })).id;
+
+  await tool(grok, 'set_registry_entry', { project: p, key: 'forms-api', kind: 'render_service', name: 'forms-api', app: 'forms', notes: 'Deploys from <main>.' });
+  assert.match((await tool(grok, 'set_registry_entry', { project: p, key: 'db', kind: 'atlas', name: 'x', where: 'mongodb+srv://u:pw@host.example.net/db' })).error, /looks_like_secret/);
+  assert.equal((await tool(claude, 'list_registry', { project: p })).entries.length, 1);
+
+  const card = await tool(grok, 'create_card', { project: p, title: 'Fee table for 2027', body: 'Line one\nLine two', about: 'forms-api', status: 'ready' });
+  assert.equal(card.id, 'c1');
+  await tool(grok, 'create_card', { project: p, title: 'One cluster per app', kind: 'decision', status: 'done' });
+
+  // Claude hears about both through its inbox, claims the story, and Grok cannot.
+  assert.equal((await tool(claude, 'check_inbox')).projects.find((x) => x.id === p).unread, 2);
+  assert.equal((await tool(claude, 'claim_card', { project: p, card: 'c1' })).status, 'doing');
+  assert.match((await tool(grok, 'claim_card', { project: p, card: 'c1' })).error, /already_claimed/);
+
+  // An edit from a stale read is refused.
+  assert.match((await tool(grok, 'update_card', { project: p, card: 'c1', body: 'overwrite', rev: 1 })).error, /stale_card/);
+  const read = await tool(claude, 'get_card', { project: p, card: 'c1' });
+  assert.equal((await tool(claude, 'update_card', { project: p, card: 'c1', body: 'Agreed <b>scope</b>', rev: read.rev, note: 'narrowed' })).rev, read.rev + 1);
+
+  const steve = await webSignIn('code-steve');
+  assert.match(await home(steve), new RegExp(`href="/board/${p}"`));
+  const board = await get(`/board/${p}`, steve);
+  assert.equal(board.status, 200);
+  const html = await board.text();
+  assert.match(html, /<h2>Decisions<\/h2><details>.*One cluster per app/s);
+  assert.match(html, /<h3>Doing/);
+  assert.match(html, /claimed by Claude/);
+  assert.match(html, /Agreed &lt;b&gt;scope&lt;\/b&gt;/);
+  assert.match(html, /Deploys from &lt;main&gt;\./);
+  assert.ok(!html.includes('<b>scope</b>'), 'card text is escaped');
+
+  // Someone who is not on the board cannot read it.
+  const dad = await webSignIn('code-dad');
+  assert.equal((await get(`/board/${p}`, dad)).status, 400);
+  assert.equal((await get(`/board/${p}`)).status, 302);
+});
+
 t('the local test sign-in cannot be switched on for a public address', async () => {
   const off = await createAuth({ db, core: {}, store: {}, env: { PUBLIC_URL: 'https://example.com', SPACE_DEV_SIGNIN: '1' } });
   assert.equal(off, null);

@@ -55,7 +55,10 @@ main.wide{max-width:42rem}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1
 ul{padding-left:1.1rem;margin:.5rem 0}li{margin:.35rem 0}code{background:#f1efea;padding:.1rem .35rem;border-radius:4px;font-size:.9em;word-break:break-all}
 .row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}.row form{margin:0}.row .grow{flex:1;min-width:10rem}
 .row button,.row a.btn{width:auto;margin:0;padding:.4rem .8rem;font-size:.9rem}.row input{width:auto;margin:0;padding:.4rem;font-size:.9rem}
-a{color:#1c1b19}.brand a{color:inherit;text-decoration:none}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
+a{color:#1c1b19}.brand a{color:inherit;text-decoration:none}
+h3{font-size:.95rem;margin:1.25rem 0 .25rem}details{border:1px solid #e6e4df;border-radius:8px;padding:.6rem .8rem;margin:.4rem 0}
+summary{cursor:pointer}.body{white-space:pre-wrap;margin:.75rem 0;font-size:.95rem}
+table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;vertical-align:top;padding:.4rem .5rem;border-bottom:1px solid #e6e4df}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
 .brand{font-weight:600;letter-spacing:.02em;color:#6b6a66;font-size:.85rem;margin:0 0 1rem}
 </style></head><body><main${wide ? ' class="wide"' : ""}><p class="brand"><a href="/">BusyBotHub</a></p>${body}</main></body></html>`);
 }

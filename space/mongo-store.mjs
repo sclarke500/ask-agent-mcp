@@ -11,6 +11,8 @@ export async function createMongoStore(db) {
   const projects = db.collection('projects');
   const events = db.collection('events');
   const cursors = db.collection('cursors');
+  const cards = db.collection('cards');
+  const registry = db.collection('registry');
 
   await participants.createIndex({ tokenHash: 1 }, { unique: true, sparse: true });
   await projects.createIndex({ members: 1 });
@@ -20,6 +22,8 @@ export async function createMongoStore(db) {
   await events.createIndex({ project: 1, seq: 1 }, { unique: true });
   await events.createIndex({ project: 1, thread: 1, at: 1 });
   await cursors.createIndex({ project: 1 });
+  await cards.createIndex({ project: 1 });
+  await registry.createIndex({ project: 1 });
 
   const person = (d) =>
     d ? { id: d._id, person: d.person, kind: d.kind, name: d.name, email: d.email, tokenHash: d.tokenHash } : null;
@@ -48,8 +52,41 @@ export async function createMongoStore(db) {
     async addMembers(projectId, ids) {
       await projects.updateOne({ _id: projectId }, { $addToSet: { members: { $each: ids } } });
     },
+    async nextCardNumber(projectId) {
+      const r = await projects.findOneAndUpdate({ _id: projectId }, { $inc: { cardSeq: 1 } }, { returnDocument: 'after' });
+      const doc = r && typeof r.cardSeq === 'number' ? r : r?.value;
+      return doc.cardSeq;
+    },
+    async insertCard(card) {
+      await cards.insertOne({ _id: `${card.project}:${card.id}`, ...card });
+    },
+    async card(projectId, cardId) {
+      const d = await cards.findOne({ _id: `${projectId}:${cardId}` });
+      if (!d) return null;
+      const { _id, ...card } = d;
+      return card;
+    },
+    async cardsFor(projectId) {
+      return (await cards.find({ project: projectId }).toArray()).map(({ _id, ...card }) => card);
+    },
+    // Saves only if the stored card is still at expectRev.
+    async replaceCard(card, expectRev) {
+      const r = await cards.replaceOne({ _id: `${card.project}:${card.id}`, rev: expectRev }, card);
+      return r.matchedCount === 1;
+    },
+    async upsertRegistry(entry) {
+      await registry.replaceOne({ _id: `${entry.project}|${entry.key}` }, entry, { upsert: true });
+    },
+    async registryFor(projectId) {
+      return (await registry.find({ project: projectId }).toArray()).map(({ _id, ...e }) => e);
+    },
+    async removeRegistry(projectId, key) {
+      return (await registry.deleteOne({ _id: `${projectId}|${key}` })).deletedCount === 1;
+    },
     async deleteProject(projectId) {
       await projects.deleteOne({ _id: projectId });
+      await cards.deleteMany({ project: projectId });
+      await registry.deleteMany({ project: projectId });
       await events.deleteMany({ project: projectId });
       // Older cursors carry the project only in their id ("<participant>|<project>").
       const tail = new RegExp(`\\|${projectId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);

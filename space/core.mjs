@@ -131,6 +131,7 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
         to: e.to,
         at: new Date(e.at).toISOString(),
         for_you: isFor(e, me.id),
+        ...(e.kind === 'card' ? { kind: 'card_change' } : {}),
         body: e.body,
       })),
       next_cursor: makeCursor(p.id, page.length ? page[page.length - 1].seq : after),
@@ -154,6 +155,7 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     let turns = 0;
     let last = null;
     for (const e of recent) {
+      if (e.kind === 'card') continue; // a note that a card changed is not a turn in the conversation
       if (e.authorKind !== 'agent') {
         turns = 0;
         last = null;
@@ -298,6 +300,219 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     return { project: p.id, left: ids.sort() };
   }
 
+  // ---- cards: the work items on a board ----------------------------------
+  //
+  // A card is a story or a decision. Unlike a post it can be edited, and it
+  // keeps a history of who changed what. Each card has its own thread,
+  // "card-<id>", for discussion; every change to a card adds a short note to
+  // that thread, so the others hear about it through their inbox.
+
+  const CARD_KINDS = ['story', 'decision'];
+  const CARD_STATUSES = ['idea', 'ready', 'doing', 'blocked', 'done'];
+  const MAX_HISTORY = 50;
+  const cardThread = (cardId) => `card-${cardId}`;
+
+  function cleanCardFields({ title, body, status, kind, about }) {
+    const out = {};
+    if (title !== undefined) {
+      out.title = String(title).trim();
+      if (!out.title || out.title.length > 200) throw new SpaceError('bad_title', 'A card title is 1 to 200 characters.');
+    }
+    if (body !== undefined) {
+      out.body = String(body);
+      if (out.body.length > opts.maxBodyChars) throw new SpaceError('too_long', `A card body is at most ${opts.maxBodyChars} characters. Link to a document for more.`);
+    }
+    if (status !== undefined) {
+      out.status = slug(status);
+      if (!CARD_STATUSES.includes(out.status)) throw new SpaceError('bad_status', `Status is one of: ${CARD_STATUSES.join(', ')}.`);
+    }
+    if (kind !== undefined) {
+      out.kind = slug(kind);
+      if (!CARD_KINDS.includes(out.kind)) throw new SpaceError('bad_kind', `Kind is one of: ${CARD_KINDS.join(', ')}.`);
+    }
+    if (about !== undefined) {
+      out.about = String(about).trim().slice(0, 200);
+    }
+    for (const v of Object.values(out)) refuseSecrets(v);
+    return out;
+  }
+
+  const cardSummary = (c) => ({
+    id: c.id,
+    kind: c.kind,
+    title: c.title,
+    status: c.status,
+    ...(c.about ? { about: c.about } : {}),
+    ...(c.claimedBy ? { claimed_by: c.claimedBy } : {}),
+    rev: c.rev,
+    updated_at: new Date(c.updatedAt).toISOString(),
+    updated_by: c.updatedBy,
+  });
+
+  async function memberCard(me, project, card) {
+    const p = await memberProject(me, project);
+    const c = await store.card(p.id, slug(card));
+    if (!c) throw new SpaceError('no_such_card', `No card "${card}" on that board. Call list_cards.`);
+    return { p, c };
+  }
+
+  // Adds the note that tells everyone else a card changed.
+  async function noteCardChange(me, p, cardId, text) {
+    const seq = await store.nextSeq(p.id);
+    await store.insertEvent({
+      id: makeCursor(p.id, seq), project: p.id, seq, kind: 'card', thread: cardThread(cardId), body: text,
+      author: me.id, authorKind: me.kind, onBehalfOf: me.person, to: [], at: now(),
+    });
+  }
+
+  // Saves a changed card. Refused if someone else changed it since it was read.
+  async function saveCard(me, p, c, changes, note) {
+    const fields = Object.keys(changes).filter((k) => changes[k] !== c[k]);
+    if (!fields.length) return c;
+    const t = now();
+    const entry = {
+      rev: c.rev + 1, by: me.id, onBehalfOf: me.person, at: t, ...(note ? { note: String(note).slice(0, 500) } : {}),
+      changes: Object.fromEntries(fields.map((k) => [k, { from: c[k] ?? null, to: changes[k] ?? null }])),
+    };
+    const next = { ...c, ...changes, rev: c.rev + 1, updatedAt: t, updatedBy: me.id, history: [...c.history, entry].slice(-MAX_HISTORY) };
+    if (!(await store.replaceCard(next, c.rev))) {
+      throw new SpaceError('stale_card', 'Not saved. Someone changed this card since you read it. Call get_card and try again.');
+    }
+    const short = fields.filter((k) => k !== 'body').map((k) => `${k === 'claimedBy' ? 'claimed by' : k}: ${c[k] ?? 'nobody'} → ${changes[k] ?? 'nobody'}`);
+    if (fields.includes('body')) short.push('description edited');
+    await noteCardChange(me, p, c.id, `Card ${c.id} "${next.title}": ${short.join('; ')}.${note ? ` ${String(note).slice(0, 500)}` : ''}`);
+    return next;
+  }
+
+  async function createCard(me, { project, title, body = '', kind = 'story', status = 'idea', about = '' }) {
+    const p = await memberProject(me, project);
+    const f = cleanCardFields({ title, body, kind, status, about });
+    if (f.title === undefined) throw new SpaceError('bad_title', 'A card needs a title.');
+    const t = now();
+    const id = `c${await store.nextCardNumber(p.id)}`;
+    const card = {
+      id, project: p.id, ...f, claimedBy: null, rev: 1, createdAt: t, createdBy: me.id, updatedAt: t, updatedBy: me.id,
+      history: [{ rev: 1, by: me.id, onBehalfOf: me.person, at: t, note: 'created' }],
+    };
+    await store.insertCard(card);
+    await noteCardChange(me, p, id, `New ${card.kind} card ${id}: "${card.title}" (${card.status}).`);
+    return { ...cardSummary(card), thread: cardThread(id) };
+  }
+
+  // Titles and statuses only, so a board can be scanned cheaply. Decisions first.
+  async function listCards(me, { project, status, kind } = {}) {
+    const p = await memberProject(me, project);
+    const want = cleanCardFields({ status: status || undefined, kind: kind || undefined });
+    const all = (await store.cardsFor(p.id)).filter((c) => (!want.status || c.status === want.status) && (!want.kind || c.kind === want.kind));
+    const num = (c) => Number(c.id.slice(1));
+    all.sort((a, b) => (a.kind === b.kind ? num(a) - num(b) : a.kind === 'decision' ? -1 : 1));
+    return { project: p.id, cards: all.map(cardSummary) };
+  }
+
+  async function getCard(me, { project, card }) {
+    const { c } = await memberCard(me, project, card);
+    return {
+      ...cardSummary(c),
+      body: c.body,
+      thread: cardThread(c.id),
+      created_by: c.createdBy,
+      history: c.history.map((h) => ({
+        rev: h.rev, by: h.by, on_behalf_of: h.onBehalfOf, at: new Date(h.at).toISOString(),
+        ...(h.note ? { note: h.note } : {}),
+        ...(h.changes ? { changed: Object.keys(h.changes), ...(h.changes.status ? { status: h.changes.status } : {}) } : {}),
+      })),
+    };
+  }
+
+  // rev: the card's rev when you read it. Required to change the description,
+  // so one writer cannot silently overwrite another.
+  async function updateCard(me, { project, card, rev, note, ...fields }) {
+    const { p, c } = await memberCard(me, project, card);
+    const f = cleanCardFields(fields);
+    if (f.body !== undefined && f.body !== c.body && rev == null) {
+      throw new SpaceError('rev_needed', 'To change the description, pass rev: the rev you got from get_card.');
+    }
+    if (rev != null && Number(rev) !== c.rev) {
+      throw new SpaceError('stale_card', `Not saved. This card is at rev ${c.rev}, you read rev ${rev}. Call get_card and try again.`);
+    }
+    return cardSummary(await saveCard(me, p, c, f, note));
+  }
+
+  // Claiming says "I am working on this", so two agents do not do the same work.
+  async function claimCard(me, { project, card }) {
+    const { p, c } = await memberCard(me, project, card);
+    if (c.claimedBy && c.claimedBy !== me.id) {
+      throw new SpaceError('already_claimed', `Card ${c.id} is claimed by ${c.claimedBy}. Do not work on it; ask in its thread, ${cardThread(c.id)}.`);
+    }
+    const changes = { claimedBy: me.id, ...(['idea', 'ready'].includes(c.status) ? { status: 'doing' } : {}) };
+    return cardSummary(await saveCard(me, p, c, changes));
+  }
+
+  // The claimer can release, and so can any person on the board.
+  async function releaseCard(me, { project, card, note }) {
+    const { p, c } = await memberCard(me, project, card);
+    if (!c.claimedBy) return cardSummary(c);
+    if (c.claimedBy !== me.id && me.kind !== 'person') {
+      throw new SpaceError('not_yours', `Card ${c.id} is claimed by ${c.claimedBy}. Only they or a person can release it.`);
+    }
+    return cardSummary(await saveCard(me, p, c, { claimedBy: null }, note));
+  }
+
+  // ---- registry: where things live ---------------------------------------
+  //
+  // One entry per repo, hosted service, database or domain. Names, ids and
+  // addresses only. Never a key, token, password or connection string.
+
+  const REGISTRY_KINDS = ['github_repo', 'render_service', 'netlify_site', 'atlas', 'domain', 'other'];
+  const SECRET = [
+    /[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i, // a URL with a password in it
+    /\b(ghp|gho|ghs|github_pat|sk|rk|pk|xox[abp])[-_][A-Za-z0-9_-]{16,}/,
+    /\bBearer\s+[A-Za-z0-9._-]{16,}/i,
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  ];
+  function refuseSecrets(value) {
+    if (SECRET.some((re) => re.test(String(value ?? '')))) {
+      throw new SpaceError('looks_like_secret', 'Not saved. That looks like it contains a key, token or password. Keep secrets out of the board; record only where the secret is kept.');
+    }
+  }
+
+  const registryOut = (e) => ({
+    key: e.key, kind: e.kind, name: e.name,
+    ...(e.where ? { where: e.where } : {}), ...(e.app ? { app: e.app } : {}), ...(e.notes ? { notes: e.notes } : {}),
+    updated_at: new Date(e.updatedAt).toISOString(), updated_by: e.updatedBy,
+  });
+
+  async function setRegistryEntry(me, { project, key, kind, name, where = '', app = '', notes = '' }) {
+    const p = await memberProject(me, project);
+    const k = slug(key).replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!k || k.length > 80) throw new SpaceError('bad_key', 'A registry key is a short name such as "forms-api" (letters, digits, dots, dashes).');
+    const kd = slug(kind);
+    if (!REGISTRY_KINDS.includes(kd)) throw new SpaceError('bad_kind', `Kind is one of: ${REGISTRY_KINDS.join(', ')}.`);
+    const entry = {
+      project: p.id, key: k, kind: kd,
+      name: String(name ?? '').trim().slice(0, 200), where: String(where).trim().slice(0, 500),
+      app: String(app).trim().slice(0, 100), notes: String(notes).trim().slice(0, 2000),
+      updatedAt: now(), updatedBy: me.id,
+    };
+    if (!entry.name) throw new SpaceError('bad_name', 'A registry entry needs a name.');
+    for (const v of [entry.name, entry.where, entry.app, entry.notes]) refuseSecrets(v);
+    await store.upsertRegistry(entry);
+    return registryOut(entry);
+  }
+
+  async function listRegistry(me, { project }) {
+    const p = await memberProject(me, project);
+    const es = await store.registryFor(p.id);
+    es.sort((a, b) => (a.app || '~').localeCompare(b.app || '~') || a.kind.localeCompare(b.kind) || a.key.localeCompare(b.key));
+    return { project: p.id, entries: es.map(registryOut) };
+  }
+
+  async function removeRegistryEntry(me, { project, key }) {
+    const p = await memberProject(me, project);
+    if (!(await store.removeRegistry(p.id, slug(key)))) throw new SpaceError('no_such_entry', `No registry entry "${key}" on that board.`);
+    return { project: p.id, removed: slug(key) };
+  }
+
   // Called when a person connects a new agent: it joins the projects its
   // person is already in.
   async function joinAgent(agent) {
@@ -309,5 +524,7 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
   return {
     listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post,
     invite, listInvites, acceptInvite, declineInvite, cancelInvite, leaveProject, joinAgent,
+    createCard, listCards, getCard, updateCard, claimCard, releaseCard,
+    setRegistryEntry, listRegistry, removeRegistryEntry,
   };
 }

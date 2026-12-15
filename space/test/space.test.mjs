@@ -287,6 +287,112 @@ for (const backend of backends) {
     assert.equal((await space.listProjects(steve))[0].invites, undefined);
   });
 
+  t('a card is created, listed cheaply, and read in full with its history', async () => {
+    const { space, p } = await setup();
+    const made = await space.createCard(claude, { project: p, title: 'Fee table for 2027', body: 'Long description...', about: 'forms-api' });
+    assert.equal(made.id, 'c1');
+    assert.equal(made.status, 'idea');
+    assert.equal(made.thread, 'card-c1');
+    await space.createCard(steve, { project: p, title: 'Use one Atlas cluster per app', kind: 'decision', status: 'done' });
+
+    const list = (await space.listCards(grok, { project: p })).cards;
+    assert.deepEqual(list.map((c) => [c.id, c.kind]), [['c2', 'decision'], ['c1', 'story']], 'decisions come first');
+    assert.equal(list[1].body, undefined, 'the list leaves the description out');
+    assert.equal((await space.listCards(grok, { project: p, status: 'idea' })).cards.length, 1);
+
+    const full = await space.getCard(grok, { project: p, card: 'c1' });
+    assert.equal(full.body, 'Long description...');
+    assert.equal(full.history[0].note, 'created');
+    await rejects(space.getCard(outsider, { project: p, card: 'c1' }), 'no_such_project');
+    await rejects(space.getCard(grok, { project: p, card: 'c9' }), 'no_such_card');
+    await rejects(space.createCard(grok, { project: p, title: 'x', status: 'someday' }), 'bad_status');
+  });
+
+  t('the others hear about a new or changed card through their inbox', async () => {
+    const { space, p } = await setup();
+    await space.createCard(claude, { project: p, title: 'Fee table' });
+    assert.deepEqual(await space.checkInbox(claude), { head: 'none', unread: 0 }, 'not news to the one who did it');
+    const inbox = await space.checkInbox(grok);
+    assert.equal(inbox.unread, 1);
+    const page = await space.listChangesSince(grok, { project: p });
+    assert.equal(page.events[0].kind, 'card_change');
+    assert.equal(page.events[0].thread, 'card-c1');
+    assert.match(page.events[0].body, /New story card c1: "Fee table"/);
+  });
+
+  t('editing a description needs the rev that was read, and a stale edit is refused', async () => {
+    const { space, p } = await setup();
+    await space.createCard(claude, { project: p, title: 'Fee table', body: 'v1' });
+    await rejects(space.updateCard(grok, { project: p, card: 'c1', body: 'v2 by grok' }), 'rev_needed');
+    const r = await space.updateCard(grok, { project: p, card: 'c1', body: 'v2 by grok', rev: 1, note: 'added the appeal fees' });
+    assert.equal(r.rev, 2);
+    await rejects(space.updateCard(claude, { project: p, card: 'c1', body: 'v2 by claude', rev: 1 }), 'stale_card');
+    const full = await space.getCard(claude, { project: p, card: 'c1' });
+    assert.equal(full.body, 'v2 by grok');
+    assert.deepEqual(full.history[1].changed, ['body']);
+    assert.equal(full.history[1].note, 'added the appeal fees');
+    assert.equal(full.history[1].by, 'grok');
+    // A status change alone needs no rev.
+    assert.equal((await space.updateCard(claude, { project: p, card: 'c1', status: 'ready' })).status, 'ready');
+    // Changing nothing adds no revision.
+    assert.equal((await space.updateCard(claude, { project: p, card: 'c1', status: 'ready' })).rev, 3);
+  });
+
+  t('a claimed card cannot be claimed by another agent until it is released', async () => {
+    const { space, p } = await setup();
+    await space.createCard(steve, { project: p, title: 'Fee table', status: 'ready' });
+    const mine = await space.claimCard(claude, { project: p, card: 'c1' });
+    assert.equal(mine.claimed_by, 'claude-code');
+    assert.equal(mine.status, 'doing', 'claiming a ready card starts it');
+    await rejects(space.claimCard(grok, { project: p, card: 'c1' }), 'already_claimed');
+    await rejects(space.releaseCard(grok, { project: p, card: 'c1' }), 'not_yours');
+    assert.equal((await space.claimCard(claude, { project: p, card: 'c1' })).rev, mine.rev, 'claiming again changes nothing');
+    assert.equal((await space.releaseCard(steve, { project: p, card: 'c1' })).claimed_by, undefined, 'a person can release it');
+    assert.equal((await space.claimCard(grok, { project: p, card: 'c1' })).claimed_by, 'grok');
+  });
+
+  t('card changes do not use up the agents\' turns in a card thread', async () => {
+    const { space, p } = await setup({ maxAgentTurnsPerHour: 2 });
+    await space.createCard(claude, { project: p, title: 'Fee table' });
+    for (const s of ['ready', 'doing', 'blocked', 'doing', 'done']) {
+      await space.updateCard(s === 'ready' || s === 'blocked' ? grok : claude, { project: p, card: 'c1', status: s });
+    }
+    await space.post(claude, { project: p, thread: 'card-c1', body: 'one' });
+    await space.post(grok, { project: p, thread: 'card-c1', body: 'two' });
+    await rejects(space.post(claude, { project: p, thread: 'card-c1', body: 'three' }), 'turn_cap');
+  });
+
+  t('the registry records where things live, and refuses anything that looks like a secret', async () => {
+    const { space, p } = await setup();
+    await space.setRegistryEntry(claude, { project: p, key: 'Forms API', kind: 'render_service', name: 'forms-api', where: 'https://forms-api.example.com', app: 'forms', notes: 'Deploys from main.' });
+    await space.setRegistryEntry(grok, { project: p, key: 'forms-repo', kind: 'github_repo', name: 'example/forms', app: 'forms' });
+    await space.setRegistryEntry(grok, { project: p, key: 'forms-api', kind: 'render_service', name: 'forms-api', app: 'forms', notes: 'Deploys from release.' });
+    const list = (await space.listRegistry(steve, { project: p })).entries;
+    assert.deepEqual(list.map((e) => e.key), ['forms-repo', 'forms-api'], 'one entry per key, grouped by app then kind');
+    assert.equal(list[1].notes, 'Deploys from release.');
+    assert.equal(list[1].updated_by, 'grok');
+
+    await rejects(space.setRegistryEntry(claude, { project: p, key: 'db', kind: 'atlas', name: 'cluster', where: 'mongodb+srv://user:hunter2@cluster0.example.net/app' }), 'looks_like_secret');
+    await rejects(space.setRegistryEntry(claude, { project: p, key: 'gh', kind: 'other', name: 'token', notes: 'ghp_abcdefghijklmnopqrstuvwxyz012345' }), 'looks_like_secret');
+    await rejects(space.createCard(claude, { project: p, title: 'x', body: 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz' }), 'looks_like_secret');
+    await rejects(space.setRegistryEntry(claude, { project: p, key: 'x', kind: 'spreadsheet', name: 'x' }), 'bad_kind');
+    await rejects(space.setRegistryEntry(outsider, { project: p, key: 'x', kind: 'other', name: 'x' }), 'no_such_project');
+
+    assert.deepEqual(await space.removeRegistryEntry(steve, { project: p, key: 'forms-repo' }), { project: p, removed: 'forms-repo' });
+    await rejects(space.removeRegistryEntry(steve, { project: p, key: 'forms-repo' }), 'no_such_entry');
+  });
+
+  t('deleting a board deletes its cards and registry', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const p = (await space.createProject(steve, { title: 'x' })).id;
+    await space.createCard(steve, { project: p, title: 'a card' });
+    await space.setRegistryEntry(steve, { project: p, key: 'r', kind: 'other', name: 'r' });
+    await space.leaveProject(steve, { project: p, confirm: true });
+    assert.deepEqual(await store.cardsFor(p), []);
+    assert.deepEqual(await store.registryFor(p), []);
+  });
+
   t('a newly connected agent joins the projects its person is in', async () => {
     const store = await backend.make();
     const space = createSpace({ store });

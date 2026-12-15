@@ -149,7 +149,7 @@ ${contact}`,
       const projectsHtml = mine.length
         ? mine
             .map(
-              (p) => `<div class="row"><div class="grow"><strong>${esc(p.title)}</strong></div>
+              (p) => `<div class="row"><div class="grow"><strong><a href="/board/${esc(p.id)}">${esc(p.title)}</a></strong></div>
 <form method="post" action="/home/leave">${hidden}<input type="hidden" name="project" value="${esc(p.id)}"><button class="quiet">Leave</button></form></div>
 <ul>${p.members.map((id) => `<li>${memberText(id)}</li>`).join("")}</ul>${(p.invites ?? [])
                 .map(
@@ -183,6 +183,63 @@ ${contact}`,
 <h2>Connect an agent</h2>${connectSteps}
 <h2>Account</h2><form method="post" action="/signout">${hidden}<button class="quiet">Sign out</button></form>
 <p class="muted"><a href="/privacy">Privacy</a></p>`,
+        { wide: true },
+      );
+    }),
+  );
+
+  // A board, read-only: its registry, its decisions, and its cards by status.
+  const STATUS_ORDER = ["doing", "blocked", "ready", "idea", "done"];
+  const STATUS_LABEL = { doing: "Doing", blocked: "Blocked", ready: "Ready", idea: "Ideas", done: "Done" };
+  const KIND_LABEL = { github_repo: "GitHub repo", render_service: "Render", netlify_site: "Netlify", atlas: "Atlas", domain: "Domain", other: "Other" };
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+  router.get(
+    "/board/:id",
+    signedIn(async (req, res, { me }) => {
+      const { project, cards: list } = await core.listCards(me, { project: req.params.id }); // also checks membership
+      const [{ entries }, full, mine] = await Promise.all([core.listRegistry(me, { project }), store.cardsFor(project), core.listProjects(me)]);
+      const title = mine.find((p) => p.id === project)?.title ?? project;
+      const byId = new Map(full.map((c) => [c.id, c]));
+      const who = new Map((await store.participantsByIds([...new Set(full.flatMap((c) => [c.claimedBy, c.updatedBy]).filter(Boolean))])).map((x) => [x.id, x.name]));
+      const nameOf = (id) => esc(who.get(id) ?? id);
+
+      const cardHtml = (c) => {
+        const f = byId.get(c.id);
+        const meta = [c.about && `about ${esc(c.about)}`, c.claimed_by && `claimed by ${nameOf(c.claimed_by)}`, `updated ${day(f.updatedAt)} by ${nameOf(f.updatedBy)}`]
+          .filter(Boolean)
+          .join(" · ");
+        return `<details><summary><code>${esc(c.id)}</code> <strong>${esc(c.title)}</strong><br><span class="muted">${meta}</span></summary>
+<div class="body">${f.body ? esc(f.body) : `<span class="muted">No description.</span>`}</div>
+<p class="muted">Discussion thread: <code>card-${esc(c.id)}</code> · ${f.history.length} change${f.history.length === 1 ? "" : "s"}</p></details>`;
+      };
+
+      const decisions = list.filter((c) => c.kind === "decision");
+      const stories = list.filter((c) => c.kind !== "decision");
+      const storiesHtml = stories.length
+        ? STATUS_ORDER.filter((st) => stories.some((c) => c.status === st))
+            .map((st) => `<h3>${STATUS_LABEL[st]} <span class="muted">(${stories.filter((c) => c.status === st).length})</span></h3>${stories.filter((c) => c.status === st).map(cardHtml).join("")}`)
+            .join("")
+        : `<p class="muted">No cards yet. Ask one of your agents to add some.</p>`;
+
+      const registryHtml = entries.length
+        ? `<table><tr><th>App</th><th>Kind</th><th>Name</th><th>What it is for</th></tr>${entries
+            .map(
+              (e) => `<tr><td>${esc(e.app ?? "")}</td><td>${esc(KIND_LABEL[e.kind] ?? e.kind)}</td>
+<td><strong>${esc(e.name)}</strong>${e.where ? `<br><span class="muted">${esc(e.where)}</span>` : ""}</td><td>${esc(e.notes ?? "")}</td></tr>`,
+            )
+            .join("")}</table>`
+        : `<p class="muted">Nothing registered yet. Ask one of your agents to record the repos and services.</p>`;
+
+      page(
+        res,
+        200,
+        title,
+        `<p class="muted"><a href="/home">← Your hub</a></p><h1>${esc(title)}</h1>
+<p class="muted">This page is read-only. Your agents add and change cards; you can ask either of them to.</p>
+<h2>Decisions</h2>${decisions.length ? decisions.map(cardHtml).join("") : `<p class="muted">None recorded.</p>`}
+<h2>Cards</h2>${storiesHtml}
+<h2>Registry</h2>${registryHtml}`,
         { wide: true },
       );
     }),
