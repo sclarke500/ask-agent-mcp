@@ -25,7 +25,8 @@
           "anthropic-beta": "experimental-cc-routine-2026-04-01",
           "anthropic-version": "2023-06-01"
         },
-        "body": { "text": "$POINTER_TEXT" }
+        "body": { "text": "$POINTER_TEXT" },
+        "logResponseFields": ["claude_code_session_url"]
       }
     }
   ]
