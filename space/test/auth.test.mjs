@@ -1,0 +1,262 @@
+// End-to-end test of sign-in: discovery, registration, Google sign-in (faked),
+// consent, tokens, and the shared-space tools as the signed-in person's agent.
+// Needs a MongoDB: set SPACE_TEST_MONGODB_URI. Skipped otherwise.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import express from 'express';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { initSpace } from '../index.js';
+import { createAuth } from '../auth.js';
+import { createMongoStore } from '../mongo-store.mjs';
+
+const URI = process.env.SPACE_TEST_MONGODB_URI;
+const PORT = 3207;
+const BASE = `http://127.0.0.1:${PORT}`;
+const REDIRECT = 'http://127.0.0.1:9/callback';
+
+// Who "Google" says is signing in, keyed by the code our callback receives.
+const GOOGLE_USERS = {
+  'code-steve': { sub: 'g-1', email: 'Steve@Example.com', email_verified: true, given_name: 'Steve' },
+  'code-sis': { sub: 'g-2', email: 'sis@example.com', email_verified: true, given_name: 'Sis' },
+  'code-unverified': { sub: 'g-3', email: 'x@example.com', email_verified: false, given_name: 'X' },
+};
+const googleCalls = [];
+async function fakeGoogle(url, init = {}) {
+  googleCalls.push(String(url));
+  if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+    const body = new URLSearchParams(init.body);
+    assert.equal(body.get('client_secret'), 'g-secret');
+    return new Response(JSON.stringify({ access_token: `at:${body.get('code')}` }), { status: 200 });
+  }
+  if (String(url).startsWith('https://openidconnect.googleapis.com/v1/userinfo')) {
+    const code = init.headers.authorization.replace('Bearer at:', '');
+    return new Response(JSON.stringify(GOOGLE_USERS[code] ?? {}), { status: 200 });
+  }
+  throw new Error(`unexpected fetch ${url}`);
+}
+
+let client, db, server;
+
+before(async () => {
+  if (!URI) return;
+  const { MongoClient } = await import('mongodb');
+  client = new MongoClient(URI);
+  await client.connect();
+  db = client.db(`space_auth_test_${process.pid}`);
+  const store = await createMongoStore(db);
+  const space = await initSpace({ store });
+  const auth = await createAuth({
+    db,
+    core: space.core,
+    store,
+    env: { PUBLIC_URL: BASE, GOOGLE_CLIENT_ID: 'g-id', GOOGLE_CLIENT_SECRET: 'g-secret' },
+    fetch: fakeGoogle,
+  });
+  const app = express();
+  auth.mount(app);
+  app.use(express.json());
+  app.post('/mcp', auth.bearer, async (req, res) => {
+    const me = await auth.participantFor(req.auth);
+    const mcp = space.buildServer(me);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on('close', () => { transport.close(); mcp.close(); });
+    await mcp.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  });
+  await new Promise((r) => (server = app.listen(PORT, r)));
+});
+
+after(async () => {
+  if (!URI) return;
+  await new Promise((r) => server.close(r));
+  await db.dropDatabase();
+  await client.close();
+});
+
+const get = (path, cookie) => fetch(BASE + path, { redirect: 'manual', headers: cookie ? { cookie } : {} });
+const postForm = (path, data, cookie) =>
+  fetch(BASE + path, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...(cookie ? { cookie } : {}) },
+    body: new URLSearchParams(data),
+  });
+
+async function register(name) {
+  const r = await fetch(BASE + '/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      client_name: name,
+      redirect_uris: [REDIRECT],
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+    }),
+  });
+  assert.equal(r.status, 201);
+  return (await r.json()).client_id;
+}
+
+// Starts a sign-in as an agent would, up to our sign-in page. Returns what a browser would hold.
+async function begin(clientId) {
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const q = new URLSearchParams({
+    client_id: clientId, redirect_uri: REDIRECT, response_type: 'code',
+    code_challenge: challenge, code_challenge_method: 'S256', state: 'st-1',
+  });
+  const a = await get(`/authorize?${q}`);
+  assert.equal(a.status, 302);
+  const signin = a.headers.get('location');
+  assert.match(signin, /^\/signin\?tx=/);
+  const tx = new URLSearchParams(signin.split('?')[1]).get('tx');
+  const pageRes = await get(signin);
+  assert.equal(pageRes.status, 200);
+  const cookie = pageRes.headers.get('set-cookie').split(';')[0];
+  return { tx, cookie, verifier, html: await pageRes.text() };
+}
+
+// The whole flow for one person and one agent. Returns tokens.
+async function connect(clientName, googleCode) {
+  const clientId = await register(clientName);
+  const s = await begin(clientId);
+  const toGoogle = await get(`/signin/google?tx=${s.tx}`, s.cookie);
+  assert.equal(toGoogle.status, 302);
+  const g = new URL(toGoogle.headers.get('location'));
+  assert.equal(g.host, 'accounts.google.com');
+  assert.equal(g.searchParams.get('state'), s.tx);
+  assert.equal(g.searchParams.get('redirect_uri'), `${BASE}/signin/google/callback`);
+
+  const cb = await get(`/signin/google/callback?code=${googleCode}&state=${s.tx}`, s.cookie);
+  assert.equal(cb.status, 302);
+  const consent = await get(cb.headers.get('location'), s.cookie);
+  assert.equal(consent.status, 200);
+  const consentHtml = await consent.text();
+
+  const allow = await postForm('/signin/consent', { tx: s.tx, action: 'allow' }, s.cookie);
+  assert.equal(allow.status, 302);
+  const back = new URL(allow.headers.get('location'));
+  assert.equal(back.origin + back.pathname, REDIRECT);
+  assert.equal(back.searchParams.get('state'), 'st-1');
+  const code = back.searchParams.get('code');
+  assert.ok(code);
+
+  const tok = await postForm('/token', { grant_type: 'authorization_code', code, code_verifier: s.verifier, client_id: clientId, redirect_uri: REDIRECT });
+  assert.equal(tok.status, 200);
+  return { clientId, code, verifier: s.verifier, consentHtml, tokens: await tok.json() };
+}
+
+let rpcId = 0;
+async function tool(accessToken, name, args = {}) {
+  const r = await fetch(BASE + '/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: args } }),
+  });
+  if (r.status !== 200) return { http: r.status };
+  const text = await r.text();
+  const result = JSON.parse((text.split('\n').find((l) => l.startsWith('data:')) ?? text).replace(/^data:\s*/, '')).result;
+  return result.isError ? { error: result.content[0].text } : JSON.parse(result.content[0].text);
+}
+
+const t = (name, fn) => test(name, { skip: !URI && 'set SPACE_TEST_MONGODB_URI to run' }, fn);
+
+t('an agent with no token is told where to sign in', async () => {
+  const r = await fetch(BASE + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(r.status, 401);
+  assert.match(r.headers.get('www-authenticate'), /resource_metadata="http:\/\/127\.0\.0\.1:3207\/\.well-known\/oauth-protected-resource\/mcp"/);
+  const prm = await (await get('/.well-known/oauth-protected-resource/mcp')).json();
+  assert.equal(prm.resource, `${BASE}/mcp`);
+  const as = await (await get('/.well-known/oauth-authorization-server')).json();
+  assert.ok(as.registration_endpoint && as.authorization_endpoint && as.token_endpoint);
+  assert.deepEqual(as.code_challenge_methods_supported, ['S256']);
+});
+
+t('first sign-in creates the person and their agent, and the agent can use the tools', async () => {
+  const c = await connect('Claude', 'code-steve');
+  assert.match(c.consentHtml, /Signed in as <strong>Steve<\/strong> \(steve@example\.com\)/);
+  assert.equal(c.tokens.token_type, 'bearer');
+  assert.deepEqual(await tool(c.tokens.access_token, 'whoami'), { id: 'steve-claude', name: 'Claude', kind: 'agent', acts_for: 'steve' });
+  assert.deepEqual(await tool(c.tokens.access_token, 'check_inbox'), { head: 'none', unread: 0 });
+
+  // The code works once.
+  const again = await postForm('/token', { grant_type: 'authorization_code', code: c.code, code_verifier: c.verifier, client_id: c.clientId });
+  assert.equal(again.status, 400);
+
+  // Refresh gives new tokens, and the old refresh token stops working.
+  const r1 = await postForm('/token', { grant_type: 'refresh_token', refresh_token: c.tokens.refresh_token, client_id: c.clientId });
+  assert.equal(r1.status, 200);
+  const fresh = await r1.json();
+  assert.equal((await tool(fresh.access_token, 'whoami')).id, 'steve-claude');
+  const r2 = await postForm('/token', { grant_type: 'refresh_token', refresh_token: c.tokens.refresh_token, client_id: c.clientId });
+  assert.equal(r2.status, 400);
+});
+
+t('signing in again is the same person; a second kind of agent is a second participant', async () => {
+  const again = await connect('Claude', 'code-steve');
+  assert.equal((await tool(again.tokens.access_token, 'whoami')).id, 'steve-claude');
+  const other = await connect('ChatGPT', 'code-steve');
+  assert.deepEqual(await tool(other.tokens.access_token, 'whoami'), { id: 'steve-chatgpt', name: 'ChatGPT', kind: 'agent', acts_for: 'steve' });
+});
+
+t('an invited person joins the project by signing in, and the two agents can talk', async () => {
+  const steve = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const p = await tool(steve, 'create_project', { title: 'Family event' });
+  assert.deepEqual(await tool(steve, 'invite', { project: p.id, email: 'sis@example.com' }), {
+    project: p.id, invited: 'sis@example.com', note: 'They will join when they first sign in with this email address.',
+  });
+
+  const sis = (await connect('ChatGPT', 'code-sis')).tokens.access_token;
+  assert.equal((await tool(sis, 'whoami')).id, 'sis-chatgpt');
+  const listed = await tool(sis, 'list_projects');
+  assert.equal(listed.projects.length, 1);
+  assert.ok(listed.projects[0].members.some((m) => m.id === 'sis-chatgpt' && m.acts_for === 'sis'));
+  assert.ok(listed.projects[0].members.some((m) => m.id === 'steve' && m.kind === 'person'));
+
+  await tool(sis, 'post', { project: p.id, thread: 'dates', body: 'Saturday works for us.', to: ['steve-claude'] });
+  const inbox = await tool(steve, 'check_inbox');
+  assert.equal(inbox.unread, 1);
+  const page = await tool(steve, 'list_changes_since', { project: p.id });
+  assert.equal(page.events[0].author, 'sis-chatgpt');
+  assert.equal(page.events[0].on_behalf_of, 'sis');
+});
+
+t('an unverified Google email is refused', async () => {
+  const s = await begin(await register('Claude'));
+  const cb = await get(`/signin/google/callback?code=code-unverified&state=${s.tx}`, s.cookie);
+  assert.equal(cb.status, 400);
+});
+
+t('a sign-in cannot be finished from a different browser', async () => {
+  const s = await begin(await register('Claude'));
+  assert.equal((await get(`/signin/google/callback?code=code-steve&state=${s.tx}`)).status, 400); // no cookie
+  assert.equal((await get(`/signin/google/callback?code=code-steve&state=${s.tx}`, 'acl_signin=wrong')).status, 400);
+  assert.equal((await postForm('/signin/consent', { tx: s.tx, action: 'allow' })).status, 400);
+});
+
+t('cancel sends the agent back with access_denied and no code', async () => {
+  const s = await begin(await register('Claude'));
+  await get(`/signin/google/callback?code=code-steve&state=${s.tx}`, s.cookie);
+  const r = await postForm('/signin/consent', { tx: s.tx, action: 'cancel' }, s.cookie);
+  const back = new URL(r.headers.get('location'));
+  assert.equal(back.searchParams.get('error'), 'access_denied');
+  assert.equal(back.searchParams.get('code'), null);
+});
+
+t('the agent name on the sign-in page is escaped', async () => {
+  const s = await begin(await register('<script>alert(1)</script>'));
+  assert.ok(!s.html.includes('<script>'));
+  assert.ok(s.html.includes('&lt;script&gt;'));
+});
+
+t('a made-up or revoked token is refused', async () => {
+  assert.deepEqual(await tool('not-a-token', 'whoami'), { http: 401 });
+});
+
+t('the local test sign-in cannot be switched on for a public address', async () => {
+  const off = await createAuth({ db, core: {}, store: {}, env: { PUBLIC_URL: 'https://example.com', SPACE_DEV_SIGNIN: '1' } });
+  assert.equal(off, null);
+});

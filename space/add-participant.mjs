@@ -1,4 +1,5 @@
-// Adds a participant to the shared space, or gives an existing one a new token.
+// Development back door. People normally get an account by signing in (see
+// auth.js). This adds a participant by hand, or gives one a new token.
 // Run it yourself; the token is printed once and only its hash is stored.
 //
 //   MONGODB_URI=... node space/add-participant.mjs --id grok --person steve --kind agent --name "Agent Collab Lab"
@@ -12,6 +13,24 @@ import { hashToken } from "./index.js";
 const args = Object.fromEntries(
   process.argv.slice(2).flatMap((a, i, all) => (a.startsWith("--") ? [[a.slice(2), all[i + 1]]] : [])),
 );
+// --remove <id> deletes a participant added by this script (one with a token, not a signed-in account).
+if (process.argv[2] === "--remove") {
+  const target = String(process.argv[3] ?? "").trim().toLowerCase();
+  if (!target || !process.env.MONGODB_URI) {
+    console.error("Usage: MONGODB_URI=... node space/add-participant.mjs --remove <id>");
+    process.exit(1);
+  }
+  const c = new MongoClient(process.env.MONGODB_URI);
+  await c.connect();
+  const r = await c
+    .db(process.env.SPACE_DB || "agent_collab")
+    .collection("participants")
+    .deleteOne({ _id: target, tokenHash: { $exists: true }, idp: { $exists: false } });
+  await c.close();
+  console.log(r.deletedCount ? `Removed "${target}".` : `No script-added participant "${target}".`);
+  process.exit(0);
+}
+
 const id = String(args.id ?? "").trim().toLowerCase();
 const person = String(args.person ?? "").trim().toLowerCase();
 const kind = args.kind;

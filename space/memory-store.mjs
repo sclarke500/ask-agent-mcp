@@ -22,6 +22,27 @@ export function createMemoryStore({ participants = [] } = {}) {
     async upsertParticipant(p) {
       people.set(p.id, { ...p });
     },
+    async personByEmail(email) {
+      return copy([...people.values()].find((p) => p.kind === 'person' && p.email === email) ?? null);
+    },
+    async participantsByPerson(personId) {
+      return [...people.values()].filter((p) => p.person === personId).map(copy);
+    },
+    async addMembers(projectId, ids) {
+      const p = projects.get(projectId);
+      for (const id of ids) if (!p.members.includes(id)) p.members.push(id);
+    },
+    async addInvite(projectId, email) {
+      const p = projects.get(projectId);
+      p.invites = [...new Set([...(p.invites ?? []), email])];
+    },
+    async removeInvite(projectId, email) {
+      const p = projects.get(projectId);
+      p.invites = (p.invites ?? []).filter((e) => e !== email);
+    },
+    async projectsInviting(email) {
+      return [...projects.values()].filter((p) => (p.invites ?? []).includes(email)).map(copy);
+    },
     async insertProject(p) {
       projects.set(p.id, copy(p));
     },

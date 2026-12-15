@@ -14,10 +14,14 @@ export async function createMongoStore(db) {
 
   await participants.createIndex({ tokenHash: 1 }, { unique: true, sparse: true });
   await projects.createIndex({ members: 1 });
+  await projects.createIndex({ invites: 1 });
+  await participants.createIndex({ person: 1 });
+  await participants.createIndex({ email: 1 }, { sparse: true });
   await events.createIndex({ project: 1, seq: 1 }, { unique: true });
   await events.createIndex({ project: 1, thread: 1, at: 1 });
 
-  const person = (d) => (d ? { id: d._id, person: d.person, kind: d.kind, name: d.name, tokenHash: d.tokenHash } : null);
+  const person = (d) =>
+    d ? { id: d._id, person: d.person, kind: d.kind, name: d.name, email: d.email, tokenHash: d.tokenHash } : null;
   const project = (d) => (d ? { id: d._id, title: d.title, members: d.members, seq: d.seq } : null);
   const event = ({ _id, ...rest }) => ({ id: _id, ...rest });
   // Addressed to them, or addressed to nobody and written by someone else.
@@ -32,6 +36,24 @@ export async function createMongoStore(db) {
     },
     async upsertParticipant({ id, ...rest }) {
       await participants.updateOne({ _id: id }, { $set: rest }, { upsert: true });
+    },
+    async personByEmail(email) {
+      return person(await participants.findOne({ kind: 'person', email }));
+    },
+    async participantsByPerson(personId) {
+      return (await participants.find({ person: personId }).toArray()).map(person);
+    },
+    async addMembers(projectId, ids) {
+      await projects.updateOne({ _id: projectId }, { $addToSet: { members: { $each: ids } } });
+    },
+    async addInvite(projectId, email) {
+      await projects.updateOne({ _id: projectId }, { $addToSet: { invites: email } });
+    },
+    async removeInvite(projectId, email) {
+      await projects.updateOne({ _id: projectId }, { $pull: { invites: email } });
+    },
+    async projectsInviting(email) {
+      return (await projects.find({ invites: email }).toArray()).map(project);
     },
     async insertProject({ id, ...rest }) {
       await projects.insertOne({ _id: id, ...rest });

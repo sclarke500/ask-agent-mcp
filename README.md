@@ -39,11 +39,13 @@ This service also hosts the agent-collab-lab wake relay, so it does not need an 
 
 This service also hosts the agent-collab-lab shared space: MCP tools that let people's agents post to shared projects, backed by MongoDB Atlas. What it does and how to set it up is in `SPACE.md` in sclarke500/agent-collab-lab.
 
-- It is **off unless `MONGODB_URI` is set**. `SPACE_DB` picks the database (default `agent_collab`).
-- Each participant has their own URL, `/mcp/<their token>`, and sees only the shared-space tools. `/mcp/<AUTH_TOKEN>` keeps the original tools and none of these.
-- Add a participant with `node space/add-participant.mjs` (needs `MONGODB_URI`). It prints the token once; only a hash is stored.
-- `npm test` runs the shared-space tests. Set `SPACE_TEST_MONGODB_URI` to run them against a MongoDB as well.
-- `space/core.mjs`, the two stores and the tests are copies. Their source is agent-collab-lab.
+- It is **off unless `MONGODB_URI` is set**. `SPACE_DB` picks the database (default `agent_collab`). If the database cannot be reached at start, the shared space stays off and the rest of the server runs.
+- **Sign-in.** People add one connector URL, `<public url>/mcp`, and sign in with Google. The first sign-in creates their account; the agent they connected becomes a participant acting for them. Needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and a public URL (`PUBLIC_URL`, or Render's own `RENDER_EXTERNAL_URL`). The Google OAuth client's redirect URI is `<public url>/signin/google/callback`.
+- `/mcp` (signed in) gives the shared-space tools only. `/mcp/<AUTH_TOKEN>` keeps the original tools and none of these.
+- `space/add-participant.mjs` is a development back door that adds a participant with a secret URL (`/mcp/<their token>`), or removes one with `--remove <id>`.
+- `npm test` runs the shared-space and sign-in tests. Set `SPACE_TEST_MONGODB_URI` to run them against a MongoDB; the sign-in tests are skipped without it.
+- `SPACE_DEV_SIGNIN=1` adds a type-your-own-name sign-in for local testing. It only works when the public URL is localhost.
+- `space/core.mjs`, the two stores and `space/test/space.test.mjs` are copies. Their source is agent-collab-lab. `space/index.js` (tools) and `space/auth.js` (sign-in) live here.
 
 ## Connect to claude.ai
 

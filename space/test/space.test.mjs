@@ -150,6 +150,14 @@ for (const backend of backends) {
     await rejects(space.markSeen(outsider, { project: p, cursor: `${p}:1` }), 'no_such_project');
   });
 
+  t('creating a project brings in the whole circle of each member', async () => {
+    const { space } = await setup();
+    const made = await space.createProject(claude, { title: 'By an agent' });
+    assert.deepEqual(made.members, ['claude-code', 'grok', 'steve'], 'the agent\'s person and their other agents are in');
+    assert.equal((await space.listProjects(steve)).length, 2);
+    assert.deepEqual(await space.listProjects(outsider), []);
+  });
+
   t('a project cannot be created with an unknown member', async () => {
     const { space } = await setup();
     await rejects(space.createProject(steve, { title: 'x', members: ['nobody'] }), 'unknown_member');
@@ -182,6 +190,50 @@ for (const backend of backends) {
     await rejects(space.post(grok, { project: p, thread: 't', body: 'again' }), 'turn_cap');
     tick(61 * 60 * 1000);
     await space.post(grok, { project: p, thread: 't', body: 'an hour later' });
+  });
+
+  t('an invited email joins, with their agents, when they sign in', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const p = (await space.createProject(steve, { title: 'Family event' })).id;
+    assert.deepEqual(await space.invite(steve, { project: p, email: 'Sis@Example.com' }), {
+      project: p,
+      invited: 'sis@example.com',
+      note: 'They will join when they first sign in with this email address.',
+    });
+    await rejects(space.invite(steve, { project: p, email: 'not-an-email' }), 'bad_email');
+    await rejects(space.invite(outsider, { project: p, email: 'x@example.com' }), 'no_such_project');
+
+    const sis = { id: 'sis', person: 'sis', kind: 'person', name: 'Sis', email: 'sis@example.com' };
+    const sisAgent = { id: 'sis-chatgpt', person: 'sis', kind: 'agent', name: 'ChatGPT' };
+    await store.upsertParticipant(sis);
+    await store.upsertParticipant(sisAgent);
+    assert.deepEqual(await space.claimInvites(sis), [p]);
+    assert.deepEqual(await space.claimInvites(sis), [], 'an invite is used once');
+    assert.deepEqual((await space.listProjects(sisAgent))[0].members.sort(), ['claude-code', 'grok', 'sis', 'sis-chatgpt', 'steve']);
+    await space.post(sisAgent, { project: p, body: 'Saturday works.', to: ['steve'] });
+    assert.equal((await space.checkInbox(steve)).unread, 1);
+  });
+
+  t('inviting someone who already has an account adds them at once', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    await store.upsertParticipant({ id: 'sis', person: 'sis', kind: 'person', name: 'Sis', email: 'sis@example.com' });
+    await store.upsertParticipant({ id: 'sis-claude', person: 'sis', kind: 'agent', name: 'Claude' });
+    const p = (await space.createProject(steve, { title: 'x' })).id;
+    const r = await space.invite(steve, { project: p, email: 'sis@example.com' });
+    assert.deepEqual(r.joined.sort(), ['sis', 'sis-claude']);
+  });
+
+  t('a newly connected agent joins the projects its person is in', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const p = (await space.createProject(steve, { title: 'x' })).id;
+    const fresh = { id: 'steve-chatgpt', person: 'steve', kind: 'agent', name: 'ChatGPT' };
+    await store.upsertParticipant(fresh);
+    assert.deepEqual(await space.listProjects(fresh), []);
+    assert.deepEqual(await space.joinAgent(fresh), [p]);
+    assert.equal((await space.listProjects(fresh)).length, 1);
   });
 
   t('a person is never stopped by the turn cap', async () => {

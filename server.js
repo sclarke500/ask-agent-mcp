@@ -13,6 +13,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { mountRelay } from "./relay/route.js";
 import { initSpace } from "./space/index.js";
+import { createAuth } from "./space/auth.js";
 
 const PORT = process.env.PORT || 3100;
 const AUTH_TOKEN = process.env.AUTH_TOKEN;
@@ -529,33 +530,21 @@ function buildServer() {
 // ---------------------------------------------------------------- transport
 
 const app = express();
+app.set("trust proxy", 1); // one proxy in front (Render), so rate limits see the real client address
 // Wake relay (POST /github). Mounted first: it needs the raw body, before the JSON parser.
 mountRelay(app);
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
-// Stateless mode: fresh server + transport per request. No session bookkeeping,
-// survives Render restarts and your Starlink dropping mid-conversation.
 // Shared space (Atlas-backed tools). Null unless MONGODB_URI is set.
 const space = await initSpace();
+// Sign-in for the shared space. Null unless a public URL and a sign-in provider are set.
+const auth = space?.db ? await createAuth({ db: space.db, core: space.core, store: space.store }) : null;
+if (auth) auth.mount(app);
 
-app.post("/mcp/:token", async (req, res) => {
-  // AUTH_TOKEN gets the original tools. A participant's own token gets the
-  // shared-space tools only, as that participant.
-  const isOwner = req.params.token === AUTH_TOKEN;
-  let participant = null;
+async function serve(req, res, server) {
   try {
-    if (!isOwner && space) participant = await space.resolve(req.params.token);
-  } catch (err) {
-    console.error("Participant lookup failed:", err);
-    return res.status(503).json({ error: "unavailable" });
-  }
-  if (!isOwner && !participant) {
-    return res.status(401).json({ error: "unauthorized" });
-  }
-  try {
-    const server = isOwner ? buildServer() : space.buildServer(participant);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless
     });
@@ -575,6 +564,41 @@ app.post("/mcp/:token", async (req, res) => {
       });
     }
   }
+}
+
+// The connector URL people add: /mcp, with sign-in. Shared-space tools only,
+// as the participant the signed-in person connected.
+if (auth) {
+  app.post("/mcp", auth.bearer, async (req, res) => {
+    let participant = null;
+    try {
+      participant = await auth.participantFor(req.auth);
+    } catch (err) {
+      console.error("Participant lookup failed:", err);
+      return res.status(503).json({ error: "unavailable" });
+    }
+    if (!participant) return res.status(401).json({ error: "unauthorized" });
+    await serve(req, res, space.buildServer(participant));
+  });
+}
+
+// Stateless mode: fresh server + transport per request. No session bookkeeping,
+// survives Render restarts and your Starlink dropping mid-conversation.
+app.post("/mcp/:token", async (req, res) => {
+  // AUTH_TOKEN gets the original tools. A participant's own token (added by
+  // script, for development) gets the shared-space tools as that participant.
+  const isOwner = req.params.token === AUTH_TOKEN;
+  let participant = null;
+  try {
+    if (!isOwner && space) participant = await space.resolve(req.params.token);
+  } catch (err) {
+    console.error("Participant lookup failed:", err);
+    return res.status(503).json({ error: "unavailable" });
+  }
+  if (!isOwner && !participant) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
+  await serve(req, res, isOwner ? buildServer() : space.buildServer(participant));
 });
 
 // Stateless server: GET (SSE resume) and DELETE (session teardown) are N/A.
@@ -584,6 +608,8 @@ const notAllowed = (_req, res) =>
     error: { code: -32000, message: "Method not allowed in stateless mode" },
     id: null,
   });
+app.get("/mcp", notAllowed);
+app.delete("/mcp", notAllowed);
 app.get("/mcp/:token", notAllowed);
 app.delete("/mcp/:token", notAllowed);
 

@@ -1,0 +1,375 @@
+// Sign-in for the shared space.
+//
+// A person adds one connector URL (<public url>/mcp) to their agent. The agent
+// is sent here, the person signs in, and that is the whole setup: the first
+// sign-in creates their account, the agent they connected becomes a participant
+// acting for them, and any project that invited their email address is joined.
+//
+// This file is the OAuth 2.1 authorization server the MCP spec asks for (the
+// SDK supplies the endpoints; this supplies storage and the sign-in pages), with
+// the person's identity checked by Google. Nothing here is specific to Google
+// beyond one small block, so another provider can be added beside it.
+//
+// Stored in the database: registered clients, half-finished sign-ins, one-time
+// codes, and tokens. Codes and tokens are stored only as hashes.
+
+import express from "express";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+
+const ACCESS_TTL_S = 60 * 60;
+const REFRESH_TTL_S = 90 * 24 * 60 * 60;
+const TX_TTL_S = 15 * 60;
+const CODE_TTL_S = 5 * 60;
+const COOKIE = "acl_signin";
+
+const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
+const rand = (n = 32) => randomBytes(n).toString("base64url");
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
+
+function page(res, status, title, body) {
+  res
+    .status(status)
+    .set({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-frame-options": "DENY",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      "referrer-policy": "no-referrer",
+    })
+    .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
+main{max-width:26rem;margin:12vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
+h1{font-size:1.25rem;margin:0 0 1rem}p{margin:.75rem 0}.muted{color:#6b6a66;font-size:.9rem}
+a.btn,button{display:block;width:100%;box-sizing:border-box;margin-top:.75rem;padding:.7rem 1rem;border-radius:8px;
+border:1px solid #1c1b19;background:#1c1b19;color:#fff;font:inherit;text-align:center;text-decoration:none;cursor:pointer}
+button.quiet{background:#fff;color:#1c1b19}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
+</style></head><body><main>${body}</main></body></html>`);
+}
+
+export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {
+  const publicUrl = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
+  if (!publicUrl) {
+    console.log("sign-in: off (PUBLIC_URL not set)");
+    return null;
+  }
+  const google = env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { id: env.GOOGLE_CLIENT_ID, secret: env.GOOGLE_CLIENT_SECRET } : null;
+  // A type-your-own-name sign-in for local testing. It can never be on for a public address.
+  const dev = env.SPACE_DEV_SIGNIN === "1" && isLocal(publicUrl);
+  if (!google && !dev) {
+    console.log("sign-in: off (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET not set)");
+    return null;
+  }
+
+  const clients = db.collection("oauth_clients");
+  const txs = db.collection("oauth_tx");
+  const codes = db.collection("oauth_codes");
+  const tokens = db.collection("oauth_tokens");
+  const participants = db.collection("participants");
+  await txs.createIndex({ createdAt: 1 }, { expireAfterSeconds: TX_TTL_S });
+  await codes.createIndex({ createdAt: 1 }, { expireAfterSeconds: CODE_TTL_S });
+  await tokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await participants.createIndex({ "idp.provider": 1, "idp.sub": 1 }, { unique: true, sparse: true });
+
+  const fresh = (doc, ttlS) => doc && now() - doc.createdAt.getTime() < ttlS * 1000;
+
+  async function issueTokens(clientId, participantId, scopes) {
+    const access = rand();
+    const refresh = rand();
+    const t = now();
+    await tokens.insertMany([
+      { _id: sha(access), type: "access", clientId, participantId, scopes, expiresAt: new Date(t + ACCESS_TTL_S * 1000) },
+      { _id: sha(refresh), type: "refresh", clientId, participantId, scopes, expiresAt: new Date(t + REFRESH_TTL_S * 1000) },
+    ]);
+    return { access_token: access, token_type: "bearer", expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: scopes.join(" ") };
+  }
+
+  const provider = {
+    clientsStore: {
+      async getClient(id) {
+        const d = await clients.findOne({ _id: id });
+        if (!d) return undefined;
+        const { _id, ...client } = d;
+        return client;
+      },
+      async registerClient(client) {
+        const clean = { ...client, client_name: String(client.client_name ?? "An agent").slice(0, 80) };
+        await clients.insertOne({ _id: clean.client_id, ...clean });
+        return clean;
+      },
+    },
+
+    // Step 1: the agent sends the person here. Park the request and show sign-in.
+    async authorize(client, params, res) {
+      const tx = rand();
+      await txs.insertOne({
+        _id: tx,
+        clientId: client.client_id,
+        clientName: client.client_name ?? "An agent",
+        redirectUri: params.redirectUri,
+        state: params.state ?? null,
+        codeChallenge: params.codeChallenge,
+        scopes: params.scopes ?? [],
+        resource: params.resource?.href ?? null,
+        createdAt: new Date(now()),
+      });
+      res.redirect(302, `/signin?tx=${tx}`);
+    },
+
+    async challengeForAuthorizationCode(client, code) {
+      const d = await codes.findOne({ _id: sha(code) });
+      if (!fresh(d, CODE_TTL_S) || d.clientId !== client.client_id) throw new InvalidGrantError("Invalid authorization code");
+      return d.codeChallenge;
+    },
+
+    async exchangeAuthorizationCode(client, code, _verifier, redirectUri) {
+      const d = await codes.findOneAndDelete({ _id: sha(code) }); // one use only
+      const doc = d && d.clientId ? d : d?.value;
+      if (!fresh(doc, CODE_TTL_S) || doc.clientId !== client.client_id) throw new InvalidGrantError("Invalid authorization code");
+      if (redirectUri && redirectUri !== doc.redirectUri) throw new InvalidGrantError("redirect_uri does not match");
+      return issueTokens(client.client_id, doc.participantId, doc.scopes);
+    },
+
+    async exchangeRefreshToken(client, refreshToken) {
+      const d = await tokens.findOneAndDelete({ _id: sha(refreshToken), type: "refresh" }); // rotated on every use
+      const doc = d && d.clientId ? d : d?.value;
+      if (!doc || doc.clientId !== client.client_id || doc.expiresAt.getTime() < now()) throw new InvalidGrantError("Invalid refresh token");
+      return issueTokens(client.client_id, doc.participantId, doc.scopes);
+    },
+
+    async verifyAccessToken(token) {
+      const d = await tokens.findOne({ _id: sha(token), type: "access" });
+      if (!d || d.expiresAt.getTime() < now()) throw new InvalidTokenError("Invalid or expired token");
+      return {
+        token,
+        clientId: d.clientId,
+        scopes: d.scopes,
+        expiresAt: Math.floor(d.expiresAt.getTime() / 1000),
+        extra: { participantId: d.participantId },
+      };
+    },
+
+    async revokeToken(client, request) {
+      await tokens.deleteOne({ _id: sha(request.token), clientId: client.client_id });
+    },
+  };
+
+  // ---- people and their agents ------------------------------------------
+
+  async function freeId(base) {
+    const root = base.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "person";
+    for (let n = 1; ; n++) {
+      const id = n === 1 ? root : `${root}${n}`;
+      if (!(await participants.findOne({ _id: id }))) return id;
+    }
+  }
+
+  // The first sign-in is the sign-up.
+  async function findOrCreatePerson({ provider: idpName, sub, email, name }) {
+    const existing = await participants.findOne({ "idp.provider": idpName, "idp.sub": sub });
+    if (existing) return { id: existing._id, name: existing.name, email: existing.email, isNew: false };
+    const id = await freeId(String(name || email).split(/[\s@]/)[0]);
+    const doc = { person: id, kind: "person", name: String(name || email).slice(0, 80), email: email.toLowerCase(), idp: { provider: idpName, sub } };
+    await participants.insertOne({ _id: id, ...doc, createdAt: new Date(now()) });
+    return { id, name: doc.name, email: doc.email, isNew: true };
+  }
+
+  // One agent participant per person per kind of agent ("Claude", "ChatGPT").
+  async function findOrCreateAgent(person, clientName) {
+    const slug = clientName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "agent";
+    const id = `${person.id}-${slug}`;
+    await participants.updateOne(
+      { _id: id },
+      { $set: { person: person.id, kind: "agent", name: clientName }, $setOnInsert: { createdAt: new Date(now()) } },
+      { upsert: true },
+    );
+    return { id, person: person.id, kind: "agent", name: clientName };
+  }
+
+  // ---- sign-in pages -----------------------------------------------------
+
+  const router = express.Router();
+  const form = express.urlencoded({ extended: false });
+  const cookieOf = (req) => /(?:^|;\s*)acl_signin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "";
+
+  // Loads a half-finished sign-in and checks it belongs to this browser.
+  async function loadTx(req, res, { bind = false, id: given } = {}) {
+    const id = String(given ?? req.query.tx ?? req.body?.tx ?? "");
+    const tx = id ? await txs.findOne({ _id: id }) : null;
+    if (!fresh(tx, TX_TTL_S)) {
+      page(res, 400, "Sign-in expired", "<h1>This sign-in has expired</h1><p>Go back to your agent and connect again.</p>");
+      return null;
+    }
+    if (bind) {
+      const secret = rand(16);
+      await txs.updateOne({ _id: id }, { $set: { browser: sha(secret) } });
+      res.cookie(COOKIE, secret, { httpOnly: true, sameSite: "lax", secure: publicUrl.startsWith("https:"), maxAge: TX_TTL_S * 1000, path: "/signin" });
+    } else if (!tx.browser || !sameHash(tx.browser, sha(cookieOf(req)))) {
+      page(res, 400, "Sign-in problem", "<h1>This sign-in was started in a different browser</h1><p>Go back to your agent and connect again.</p>");
+      return null;
+    }
+    return tx;
+  }
+
+  router.get("/signin", async (req, res) => {
+    const tx = await loadTx(req, res, { bind: true });
+    if (!tx) return;
+    const q = `tx=${encodeURIComponent(tx._id)}`;
+    page(
+      res,
+      200,
+      "Sign in",
+      `<h1>Connect ${esc(tx.clientName)} to your shared space</h1>
+<p>Sign in so ${esc(tx.clientName)} can read and post in your shared projects on your behalf. If you are new, this creates your account.</p>
+${google ? `<a class="btn" href="/signin/google?${q}">Continue with Google</a>` : ""}
+${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx" value="${esc(tx._id)}">
+<p class="muted">Local test sign-in</p><input name="email" type="email" placeholder="email" required><input name="name" placeholder="name" required>
+<button>Continue (test)</button></form>` : ""}`,
+    );
+  });
+
+  async function signedIn(tx, identity, res) {
+    const person = await findOrCreatePerson(identity);
+    await txs.updateOne({ _id: tx._id }, { $set: { personId: person.id } });
+    res.redirect(302, `/signin/consent?tx=${encodeURIComponent(tx._id)}`);
+  }
+
+  if (google) {
+    const callback = `${publicUrl}/signin/google/callback`;
+    router.get("/signin/google", async (req, res) => {
+      const tx = await loadTx(req, res);
+      if (!tx) return;
+      const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+      u.search = new URLSearchParams({
+        client_id: google.id,
+        redirect_uri: callback,
+        response_type: "code",
+        scope: "openid email profile",
+        state: tx._id,
+        prompt: "select_account",
+      }).toString();
+      res.redirect(302, u.href);
+    });
+
+    router.get("/signin/google/callback", async (req, res) => {
+      // Google hands our sign-in id back as "state".
+      const tx = await loadTx(req, res, { id: req.query.state ?? "" });
+      if (!tx) return;
+      try {
+        if (!req.query.code) throw new Error("no code");
+        const tokenRes = await fetchFn("https://oauth2.googleapis.com/token", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            code: String(req.query.code),
+            client_id: google.id,
+            client_secret: google.secret,
+            redirect_uri: callback,
+            grant_type: "authorization_code",
+          }),
+        });
+        if (!tokenRes.ok) throw new Error(`token ${tokenRes.status}`);
+        const { access_token } = await tokenRes.json();
+        const infoRes = await fetchFn("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${access_token}` } });
+        if (!infoRes.ok) throw new Error(`userinfo ${infoRes.status}`);
+        const info = await infoRes.json();
+        if (!info.sub || !info.email || info.email_verified !== true) throw new Error("unverified");
+        await signedIn(tx, { provider: "google", sub: String(info.sub), email: String(info.email), name: info.given_name || info.name }, res);
+      } catch (err) {
+        console.error("Google sign-in failed:", err?.message);
+        page(res, 400, "Sign-in problem", "<h1>Google sign-in did not complete</h1><p>Go back to your agent and connect again.</p>");
+      }
+    });
+  }
+
+  if (dev) {
+    router.post("/signin/dev", form, async (req, res) => {
+      const tx = await loadTx(req, res);
+      if (!tx) return;
+      const email = String(req.body.email ?? "").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+$/.test(email)) return page(res, 400, "Sign-in problem", "<h1>That email does not look right</h1>");
+      await signedIn(tx, { provider: "dev", sub: email, email, name: String(req.body.name ?? "").trim() }, res);
+    });
+  }
+
+  router.get("/signin/consent", async (req, res) => {
+    const tx = await loadTx(req, res);
+    if (!tx) return;
+    const person = tx.personId && (await participants.findOne({ _id: tx.personId }));
+    if (!person) return page(res, 400, "Sign-in problem", "<h1>Sign in first</h1><p>Go back to your agent and connect again.</p>");
+    let host = tx.redirectUri;
+    try {
+      host = new URL(tx.redirectUri).host || tx.redirectUri;
+    } catch {}
+    page(
+      res,
+      200,
+      "Allow access",
+      `<h1>Let ${esc(tx.clientName)} act for you?</h1>
+<p>Signed in as <strong>${esc(person.name)}</strong> (${esc(person.email)}).</p>
+<p>${esc(tx.clientName)} will be able to read your shared projects and post in them on your behalf. It cannot see anything else of yours.</p>
+<p class="muted">You will be sent back to ${esc(host)}. Only continue if you just started connecting an agent yourself.</p>
+<form method="post" action="/signin/consent"><input type="hidden" name="tx" value="${esc(tx._id)}">
+<button name="action" value="allow">Allow</button><button class="quiet" name="action" value="cancel">Cancel</button></form>`,
+    );
+  });
+
+  router.post("/signin/consent", form, async (req, res) => {
+    const tx = await loadTx(req, res);
+    if (!tx) return;
+    const back = new URL(tx.redirectUri);
+    if (tx.state) back.searchParams.set("state", tx.state);
+    await txs.deleteOne({ _id: tx._id });
+    res.clearCookie(COOKIE, { path: "/signin" });
+    const personDoc = tx.personId && (await participants.findOne({ _id: tx.personId }));
+    if (req.body.action !== "allow" || !personDoc) {
+      back.searchParams.set("error", "access_denied");
+      return res.redirect(302, back.href);
+    }
+    const person = { id: personDoc._id, person: personDoc._id, kind: "person", name: personDoc.name, email: personDoc.email };
+    const agent = await findOrCreateAgent(person, tx.clientName);
+    await core.claimInvites(person);
+    await core.joinAgent(agent);
+    const code = rand();
+    await codes.insertOne({
+      _id: sha(code),
+      clientId: tx.clientId,
+      participantId: agent.id,
+      codeChallenge: tx.codeChallenge,
+      redirectUri: tx.redirectUri,
+      scopes: tx.scopes,
+      createdAt: new Date(now()),
+    });
+    back.searchParams.set("code", code);
+    res.redirect(302, back.href);
+  });
+
+  const resourceUrl = new URL(`${publicUrl}/mcp`);
+  const oauth = mcpAuthRouter({
+    provider,
+    issuerUrl: new URL(publicUrl),
+    resourceServerUrl: resourceUrl,
+    resourceName: "Agent Collab Lab shared space",
+  });
+
+  console.log(`sign-in: on (${[google && "google", dev && "local test"].filter(Boolean).join(", ")}) connector URL ${resourceUrl.href}`);
+
+  return {
+    mount(app) {
+      app.use(oauth);
+      app.use(router);
+    },
+    bearer: requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl) }),
+    async participantFor(authInfo) {
+      const id = authInfo?.extra?.participantId;
+      return id ? ((await store.participantsByIds([id]))[0] ?? null) : null;
+    },
+  };
+}

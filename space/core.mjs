@@ -68,9 +68,14 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     if (missing.length) {
       throw new SpaceError('unknown_member', `No participant named: ${missing.join(', ')}.`);
     }
-    const project = { id: 'p' + randomBytes(4).toString('hex'), title: t, members: ids, seq: 0, createdBy: me.id, createdAt: now() };
+    // A member brings their whole circle: the person and every agent acting
+    // for them. So the creator's person is in, and so are a named person's agents.
+    const all = new Set();
+    for (const p of found) for (const x of await store.participantsByPerson(p.person)) all.add(x.id);
+    const everyone = [...all].sort();
+    const project = { id: 'p' + randomBytes(4).toString('hex'), title: t, members: everyone, seq: 0, createdBy: me.id, createdAt: now() };
     await store.insertProject(project);
-    return { id: project.id, title: t, members: ids };
+    return { id: project.id, title: t, members: everyone };
   }
 
   // Per project: how much is unread for me, and the newest thing for me.
@@ -197,5 +202,49 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     return { id: makeCursor(p.id, seq), cursor: makeCursor(p.id, seq) };
   }
 
-  return { listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post };
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  // Everyone who acts for a person: the person and their agents.
+  async function circleOf(personId) {
+    return (await store.participantsByPerson(personId)).map((x) => x.id);
+  }
+
+  // Invites someone by email. If they already have an account they join now,
+  // with their agents; otherwise they join when they first sign in.
+  async function invite(me, { project, email }) {
+    const p = await memberProject(me, project);
+    const addr = slug(email);
+    if (!EMAIL.test(addr) || addr.length > 254) throw new SpaceError('bad_email', 'That does not look like an email address.');
+    const existing = await store.personByEmail(addr);
+    if (existing) {
+      const ids = await circleOf(existing.id);
+      await store.addMembers(p.id, ids);
+      return { project: p.id, joined: ids };
+    }
+    await store.addInvite(p.id, addr);
+    return { project: p.id, invited: addr, note: 'They will join when they first sign in with this email address.' };
+  }
+
+  // Called when a person signs in: joins them, and their agents, to every
+  // project that invited their email address.
+  async function claimInvites(person) {
+    if (!person.email) return [];
+    const ps = await store.projectsInviting(slug(person.email));
+    const ids = await circleOf(person.id);
+    for (const p of ps) {
+      await store.addMembers(p.id, ids);
+      await store.removeInvite(p.id, slug(person.email));
+    }
+    return ps.map((p) => p.id);
+  }
+
+  // Called when a person connects a new agent: it joins the projects its
+  // person is already in.
+  async function joinAgent(agent) {
+    const ps = await store.projectsFor(agent.person);
+    for (const p of ps) await store.addMembers(p.id, [agent.id]);
+    return ps.map((p) => p.id);
+  }
+
+  return { listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post, invite, claimInvites, joinAgent };
 }
