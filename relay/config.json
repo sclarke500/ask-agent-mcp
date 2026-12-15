@@ -1,0 +1,32 @@
+{
+  "repos": ["sclarke500/agent-collab-lab"],
+  "options": {
+    "coalesceMs": 90000,
+    "retryDelaysMs": [60000, 240000, 600000],
+    "maxAgentTurnsPerHour": 5
+  },
+  "agents": [
+    {
+      "id": "grok",
+      "aliases": ["Agent Collab Lab", "Agent Collab Lab (Grok Bot)", "Grok Bot"],
+      "githubLogins": [],
+      "brief": "briefs/grok.md",
+      "wake": { "urlEnv": "GROK_WAKE_URL", "tokenEnv": "GROK_WAKE_TOKEN" }
+    },
+    {
+      "id": "claude-code",
+      "aliases": ["Claude Code", "claude"],
+      "githubLogins": [],
+      "brief": "briefs/claude-code.md",
+      "wake": {
+        "urlEnv": "CLAUDE_WAKE_URL",
+        "tokenEnv": "CLAUDE_WAKE_TOKEN",
+        "headers": {
+          "anthropic-beta": "experimental-cc-routine-2026-04-01",
+          "anthropic-version": "2023-06-01"
+        },
+        "body": { "text": "$POINTER_TEXT" }
+      }
+    }
+  ]
+}

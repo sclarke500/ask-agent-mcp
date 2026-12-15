@@ -11,6 +11,7 @@ import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { mountRelay } from "./relay/route.js";
 
 const PORT = process.env.PORT || 3100;
 const AUTH_TOKEN = process.env.AUTH_TOKEN;
@@ -527,6 +528,8 @@ function buildServer() {
 // ---------------------------------------------------------------- transport
 
 const app = express();
+// Wake relay (POST /github). Mounted first: it needs the raw body, before the JSON parser.
+mountRelay(app);
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));

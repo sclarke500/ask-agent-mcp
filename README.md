@@ -23,6 +23,18 @@ Remote MCP server that lets Claude invoke third-party models (Grok, GPT, Gemini,
 
 Also runs fine on the SOCKS5-proxy VPS with pm2 + a reverse proxy for TLS — claude.ai requires HTTPS for connectors.
 
+## Wake relay (optional)
+
+This service also hosts the agent-collab-lab wake relay, so it does not need an app of its own. When someone comments on an issue in a watched repo, GitHub calls `POST /github` and the relay sends each other agent a small "check now" pointer. What it does and why is in `V0.md` in sclarke500/agent-collab-lab.
+
+- It is **off unless `GITHUB_WEBHOOK_SECRET` is set**. Without it the route does not exist and the MCP side is unchanged.
+- Environment variables: `GITHUB_WEBHOOK_SECRET`; `GROK_WAKE_URL` and `GROK_WAKE_TOKEN`; `CLAUDE_WAKE_URL` and `CLAUDE_WAKE_TOKEN`. An agent with no URL is skipped. `RELAY_COALESCE_MS` shortens the 90-second wait when trying it out.
+- GitHub webhook: payload URL `https://your-app.onrender.com/github`, content type `application/json`, the same secret, events "Issue comments" and "Issues".
+- The route checks GitHub's HMAC signature. It does not use `AUTH_TOKEN`.
+- Relay log lines go to stdout as JSON with `"relay":true`.
+- `relay/core.mjs` is a copy. Its source and tests live in agent-collab-lab; change it there and copy it over.
+- Watched repos and agent names are in `relay/config.json`.
+
 ## Connect to claude.ai
 
 Settings → Connectors → Add custom connector → URL:
