@@ -10,7 +10,8 @@ import express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { page, esc } from "./auth.js";
 import { SpaceError } from "./core.mjs";
-import { filesSection, mountFilePages } from "./web-files.js";
+import { mountBoardPages } from "./web-board.js";
+import { mountFilePages } from "./web-files.js";
 
 const SESSION_COOKIE = "bbh_session";
 const SESSION_TTL_S = 30 * 24 * 60 * 60;
@@ -189,65 +190,8 @@ ${contact}`,
     }),
   );
 
-  // A board, read-only: its registry, its decisions, and its cards by status.
-  const STATUS_ORDER = ["doing", "blocked", "ready", "idea", "done"];
-  const STATUS_LABEL = { doing: "Doing", blocked: "Blocked", ready: "Ready", idea: "Ideas", done: "Done" };
-  const KIND_LABEL = { github_repo: "GitHub repo", render_service: "Render", netlify_site: "Netlify", atlas: "Atlas", domain: "Domain", other: "Other" };
-  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
-
+  mountBoardPages({ router, signedIn, core, store });
   mountFilePages({ router, signedIn, core, store, blobs });
-
-  router.get(
-    "/board/:id",
-    signedIn(async (req, res, { me }) => {
-      const { project, cards: list } = await core.listCards(me, { project: req.params.id }); // also checks membership
-      const [{ entries }, full, mine] = await Promise.all([core.listRegistry(me, { project }), store.cardsFor(project), core.listProjects(me)]);
-      const title = mine.find((p) => p.id === project)?.title ?? project;
-      const byId = new Map(full.map((c) => [c.id, c]));
-      const who = new Map((await store.participantsByIds([...new Set(full.flatMap((c) => [c.claimedBy, c.updatedBy]).filter(Boolean))])).map((x) => [x.id, x.name]));
-      const nameOf = (id) => esc(who.get(id) ?? id);
-
-      const cardHtml = (c) => {
-        const f = byId.get(c.id);
-        const meta = [c.about && `about ${esc(c.about)}`, c.claimed_by && `claimed by ${nameOf(c.claimed_by)}`, `updated ${day(f.updatedAt)} by ${nameOf(f.updatedBy)}`]
-          .filter(Boolean)
-          .join(" · ");
-        return `<details><summary><code>${esc(c.id)}</code> <strong>${esc(c.title)}</strong><br><span class="muted">${meta}</span></summary>
-<div class="body">${f.body ? esc(f.body) : `<span class="muted">No description.</span>`}</div>
-${f.files?.length ? `<p>Files: ${f.files.map((id) => `<a href="/board/${esc(project)}/file/${esc(id)}">${esc(id)}</a>`).join(", ")}</p>` : ""}<p class="muted">Discussion thread: <code>card-${esc(c.id)}</code> · ${f.history.length} change${f.history.length === 1 ? "" : "s"}</p></details>`;
-      };
-
-      const decisions = list.filter((c) => c.kind === "decision");
-      const stories = list.filter((c) => c.kind !== "decision");
-      const storiesHtml = stories.length
-        ? STATUS_ORDER.filter((st) => stories.some((c) => c.status === st))
-            .map((st) => `<h3>${STATUS_LABEL[st]} <span class="muted">(${stories.filter((c) => c.status === st).length})</span></h3>${stories.filter((c) => c.status === st).map(cardHtml).join("")}`)
-            .join("")
-        : `<p class="muted">No cards yet. Ask one of your agents to add some.</p>`;
-
-      const registryHtml = entries.length
-        ? `<table><tr><th>App</th><th>Kind</th><th>Name</th><th>What it is for</th></tr>${entries
-            .map(
-              (e) => `<tr><td>${esc(e.app ?? "")}</td><td>${esc(KIND_LABEL[e.kind] ?? e.kind)}</td>
-<td><strong>${esc(e.name)}</strong>${e.where ? `<br><span class="muted">${esc(e.where)}</span>` : ""}</td><td>${esc(e.notes ?? "")}</td></tr>`,
-            )
-            .join("")}</table>`
-        : `<p class="muted">Nothing registered yet. Ask one of your agents to record the repos and services.</p>`;
-
-      page(
-        res,
-        200,
-        title,
-        `<p class="muted"><a href="/home">← Your hub</a></p><h1>${esc(title)}</h1>
-<p class="muted">This page is read-only. Your agents add and change cards and files; you can ask either of them to.</p>
-<h2>Decisions</h2>${decisions.length ? decisions.map(cardHtml).join("") : `<p class="muted">None recorded.</p>`}
-<h2>Cards</h2>${storiesHtml}
-${await filesSection({ core, me, project })}
-<h2>Registry</h2>${registryHtml}`,
-        { wide: true },
-      );
-    }),
-  );
 
   router.post(
     "/home/invites",

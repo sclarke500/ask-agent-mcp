@@ -42,7 +42,7 @@ export async function filesSection({ core, me, project }) {
   const list = [...folders].sort(([a], [b]) => (a < b ? -1 : 1)).map(([dir, fs]) => `${dir ? `<h3>${esc(dir)}/</h3>` : ""}<ul>${fs.map(row).join("")}</ul>`).join("");
   return `<h2>Files</h2>${list || `<p class="muted">No files yet. Ask one of your agents to save one.</p>`}
 ${archived.length ? `<details><summary>Archived (${archived.length})</summary><ul>${archived.map((f) => row({ ...f, path: f.path })).join("")}</ul></details>` : ""}
-<p class="muted"><a href="/board/${esc(project)}/export">Download everything on this board</a> (a ZIP with every version of every file, the cards, the registry and the posts)</p>`;
+<p class="muted"><a href="/board/${esc(project)}/export">Download everything on this board</a> (a ZIP with every version of every file, the cards, the topics, the registry and the posts)</p>`;
 }
 
 export function mountFilePages({ router, signedIn, core, store, blobs = null }) {
@@ -126,7 +126,7 @@ ${body}<h2>Versions</h2><ul>${history}</ul><p class="muted">Discussion thread: <
   router.get(
     "/board/:id/export",
     signedIn(async (req, res, { me }) => {
-      const { project, cards } = await core.listCards(me, { project: req.params.id }); // also checks membership
+      const { project, cards } = await core.listCards(me, { project: req.params.id, include_replaced: true }); // also checks membership
       const files = await core.allFiles(me, { project });
       if (!blobs && files.some((f) => f.kind === "upload")) throw new SpaceError("uploads_off", "This board has uploaded files and the file store is switched off, so the export would be incomplete.");
       const title = (await core.listProjects(me)).find((p) => p.id === project)?.title ?? project;
@@ -145,7 +145,7 @@ ${body}<h2>Versions</h2><ul>${history}</ul><p class="muted">Discussion thread: <
           in_zip: v.rev === f.rev ? `${f.archived ? `archived/${f.id}` : "files"}/${f.path}` : `versions/${f.id}/rev-${v.rev}-${baseName(f.path)}`,
         })),
       }));
-      const board = { project, title, exported_at: new Date().toISOString(), cards: await Promise.all(cards.map((c) => core.getCard(me, { project, card: c.id }))), registry: (await core.listRegistry(me, { project })).entries, files: plan, posts };
+      const board = { project, title, exported_at: new Date().toISOString(), cards: await Promise.all(cards.map((c) => core.getCard(me, { project, card: c.id }))), topics: await store.topicsFor(project), registry: (await core.listRegistry(me, { project })).entries, files: plan, posts };
 
       res.set({ "content-type": "application/zip", "content-disposition": attachment(`${title.replace(/[^\p{L}\p{N} ._-]+/gu, "-")}.zip`), "cache-control": "no-store" });
       let gone = false;

@@ -86,7 +86,7 @@ export function createFiles({ store, blobs = null, now, memberProject, refuseSec
 
   const summary = (f) => ({
     id: f.id, path: f.path, kind: f.kind, ...(f.kind === 'upload' ? { content_type: f.contentType } : {}),
-    size: f.size, rev: f.rev, updated_at: iso(f.updatedAt), updated_by: f.updatedBy, ...(f.archived ? { archived: true } : {}),
+    size: f.size, rev: f.rev, updated_at: iso(f.updatedAt), updated_by: f.updatedBy, ...(f.topic ? { topic: f.topic } : {}), ...(f.archived ? { archived: true } : {}),
   });
   const versionOut = (v) => ({ rev: v.rev, size: v.size, by: v.by, on_behalf_of: v.onBehalfOf, at: iso(v.at), ...(v.note ? { note: v.note } : {}) });
 

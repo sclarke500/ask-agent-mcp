@@ -57,7 +57,9 @@ ul{padding-left:1.1rem;margin:.5rem 0}li{margin:.35rem 0}code{background:#f1efea
 .row button,.row a.btn{width:auto;margin:0;padding:.4rem .8rem;font-size:.9rem}.row input{width:auto;margin:0;padding:.4rem;font-size:.9rem}
 a{color:#1c1b19}.brand a{color:inherit;text-decoration:none}
 h3{font-size:.95rem;margin:1.25rem 0 .25rem}details{border:1px solid #e6e4df;border-radius:8px;padding:.6rem .8rem;margin:.4rem 0}
-summary{cursor:pointer}.body{white-space:pre-wrap;margin:.75rem 0;font-size:.95rem}
+summary{cursor:pointer}.fold{background:#faf9f7}.fold details{background:#fff}.topic{margin:.75rem 0}
+.tag{font-size:.75rem;padding:.1rem .45rem;border-radius:99px;border:1px solid #d5d2ca;color:#55534e;white-space:nowrap}.tag.strong{background:#1c1b19;border-color:#1c1b19;color:#fff}
+.body{white-space:pre-wrap;margin:.75rem 0;font-size:.95rem}
 table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;vertical-align:top;padding:.4rem .5rem;border-bottom:1px solid #e6e4df}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
 .doc{margin:1rem 0;overflow-x:auto;overflow-wrap:anywhere}.doc h1{font-size:1.3rem;margin:1.5rem 0 .5rem}.doc h2{font-size:1.1rem}.doc h3{font-size:1rem}.doc table{width:auto;overflow-wrap:normal}
 pre{background:#f6f5f2;border:1px solid #e6e4df;border-radius:8px;padding:.75rem;font-size:.85rem;overflow-x:auto}pre.doc{white-space:pre-wrap}pre code{background:none;padding:0;word-break:normal}

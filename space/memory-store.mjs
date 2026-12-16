@@ -13,6 +13,7 @@ export function createMemoryStore({ participants = [] } = {}) {
   const cursors = new Map();
   const cards = new Map();
   const registry = new Map();
+  const topics = new Map();
   const files = new Map(); // current version of each file, in full
   const fileVersions = new Map(); // earlier versions
   const uploads = new Map();
@@ -56,9 +57,46 @@ export function createMemoryStore({ participants = [] } = {}) {
     // Saves only if the stored card is still at expectRev.
     async replaceCard(card, expectRev) {
       const key = `${card.project}:${card.id}`;
-      if (cards.get(key)?.rev !== expectRev) return false;
-      cards.set(key, copy(card));
+      const was = cards.get(key);
+      if (was?.rev !== expectRev) return false;
+      const { topic, news, seen, ...rest } = copy(card); // set on their own, below
+      cards.set(key, { ...was, ...rest });
       return true;
+    },
+    // These do not touch rev, and a card being saved does not undo them.
+    async patchCard(projectId, cardId, fields) {
+      Object.assign(cards.get(`${projectId}:${cardId}`), copy(fields));
+    },
+    // The newest event in a request that a board should see, and the newest it has handled.
+    async cardNews(projectId, cardId, boardId, seq) {
+      const c = cards.get(`${projectId}:${cardId}`);
+      c.news = { ...c.news, [boardId]: Math.max(c.news?.[boardId] ?? 0, seq) };
+    },
+    async cardSeen(projectId, cardId, boardId, seq) {
+      const c = cards.get(`${projectId}:${cardId}`);
+      c.seen = { ...c.seen, [boardId]: Math.max(c.seen?.[boardId] ?? 0, seq) };
+    },
+    // Requests sent to or from any of these boards.
+    async requestsFor(projectIds) {
+      return [...cards.values()].filter((c) => c.kind === 'request' && (projectIds.includes(c.project) || projectIds.includes(c.fromBoard))).map(copy);
+    },
+    async topic(projectId, key) {
+      return copy(topics.get(`${projectId}|${key}`) ?? null);
+    },
+    async topicsFor(projectId) {
+      return [...topics.values()].filter((t) => t.project === projectId).map(copy);
+    },
+    async upsertTopic(projectId, key, fields, ifNew) {
+      const k = `${projectId}|${key}`;
+      topics.set(k, { project: projectId, key, ...(topics.get(k) ?? copy(ifNew)), ...copy(fields) });
+    },
+    // A thread is in one topic at most. An empty key takes it out.
+    async setThreadTopic(projectId, thread, key) {
+      for (const t of topics.values()) if (t.project === projectId) t.threads = t.threads.filter((x) => x !== thread);
+      if (key) topics.get(`${projectId}|${key}`).threads.push(thread);
+    },
+    async patchRegistry(projectId, key, fields) {
+      Object.assign(registry.get(`${projectId}|${key}`), copy(fields));
     },
     async upsertRegistry(entry) {
       registry.set(`${entry.project}|${entry.key}`, copy(entry));
@@ -136,7 +174,7 @@ export function createMemoryStore({ participants = [] } = {}) {
       for (const [k, u] of [...uploads]) if (u.project === projectId) uploads.delete(k);
       projects.delete(projectId);
       for (const k of [...cards.keys()]) if (k.startsWith(`${projectId}:`)) cards.delete(k);
-      for (const k of [...registry.keys()]) if (k.startsWith(`${projectId}|`)) registry.delete(k);
+      for (const m of [registry, topics]) for (const k of [...m.keys()]) if (k.startsWith(`${projectId}|`)) m.delete(k);
       for (let i = events.length - 1; i >= 0; i--) if (events[i].project === projectId) events.splice(i, 1);
       for (const key of [...cursors.keys()]) if (key.endsWith(`|${projectId}`)) cursors.delete(key);
     },
@@ -184,6 +222,9 @@ export function createMemoryStore({ participants = [] } = {}) {
         .filter((e) => e.project === projectId && e.thread === thread && e.at >= sinceMs)
         .sort((a, b) => a.seq - b.seq)
         .map(copy);
+    },
+    async threadNames(projectId) {
+      return [...new Set(events.filter((e) => e.project === projectId).map((e) => e.thread))];
     },
     async latestSeqFor(projectId, participantId) {
       const seqs = events.filter((e) => e.project === projectId && isFor(e, participantId)).map((e) => e.seq);

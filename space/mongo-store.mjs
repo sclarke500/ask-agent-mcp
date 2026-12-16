@@ -5,7 +5,7 @@
 // so this file needs no packages. Same interface as memory-store.mjs.
 //
 // Collections: participants, projects, events (append-only), cursors, cards,
-// registry, files (each with its current version), file_versions (earlier
+// registry, topics, files (each with its current version), file_versions (earlier
 // versions), uploads (started, not finished).
 
 import { versionOf } from './files.mjs';
@@ -19,6 +19,7 @@ export async function createMongoStore(db) {
   const cursors = db.collection('cursors');
   const cards = db.collection('cards');
   const registry = db.collection('registry');
+  const topics = db.collection('topics');
   const files = db.collection('files');
   const fileVersions = db.collection('file_versions');
   const uploads = db.collection('uploads');
@@ -32,6 +33,8 @@ export async function createMongoStore(db) {
   await events.createIndex({ project: 1, thread: 1, at: 1 });
   await cursors.createIndex({ project: 1 });
   await cards.createIndex({ project: 1 });
+  await cards.createIndex({ fromBoard: 1 }, { sparse: true });
+  await topics.createIndex({ project: 1 });
   await registry.createIndex({ project: 1 });
   await files.createIndex({ project: 1 });
   // One file per path on a board, not counting archived ones.
@@ -91,8 +94,41 @@ export async function createMongoStore(db) {
     },
     // Saves only if the stored card is still at expectRev.
     async replaceCard(card, expectRev) {
-      const r = await cards.replaceOne({ _id: `${card.project}:${card.id}`, rev: expectRev }, card);
+      const { topic, news, seen, ...rest } = card; // set on their own, below
+      const r = await cards.updateOne({ _id: `${card.project}:${card.id}`, rev: expectRev }, { $set: rest });
       return r.matchedCount === 1;
+    },
+    // These do not touch rev, and a card being saved does not undo them.
+    async patchCard(projectId, cardId, fields) {
+      await cards.updateOne({ _id: `${projectId}:${cardId}` }, { $set: fields });
+    },
+    // The newest event in a request that a board should see, and the newest it has handled.
+    async cardNews(projectId, cardId, boardId, seq) {
+      await cards.updateOne({ _id: `${projectId}:${cardId}` }, { $max: { [`news.${boardId}`]: seq } });
+    },
+    async cardSeen(projectId, cardId, boardId, seq) {
+      await cards.updateOne({ _id: `${projectId}:${cardId}` }, { $max: { [`seen.${boardId}`]: seq } });
+    },
+    // Requests sent to or from any of these boards.
+    async requestsFor(projectIds) {
+      return (await cards.find({ kind: 'request', $or: [{ project: { $in: projectIds } }, { fromBoard: { $in: projectIds } }] }).toArray()).map(bare);
+    },
+    async topic(projectId, key) {
+      return bare(await topics.findOne({ _id: `${projectId}|${key}` }));
+    },
+    async topicsFor(projectId) {
+      return (await topics.find({ project: projectId }).toArray()).map(bare);
+    },
+    async upsertTopic(projectId, key, fields, ifNew) {
+      await topics.updateOne({ _id: `${projectId}|${key}` }, { $set: { project: projectId, key, ...fields }, $setOnInsert: ifNew }, { upsert: true });
+    },
+    // A thread is in one topic at most. An empty key takes it out.
+    async setThreadTopic(projectId, thread, key) {
+      await topics.updateMany({ project: projectId, threads: thread, key: { $ne: key } }, { $pull: { threads: thread } });
+      if (key) await topics.updateOne({ _id: `${projectId}|${key}` }, { $addToSet: { threads: thread } });
+    },
+    async patchRegistry(projectId, key, fields) {
+      await registry.updateOne({ _id: `${projectId}|${key}` }, { $set: fields });
     },
     async upsertRegistry(entry) {
       await registry.replaceOne({ _id: `${entry.project}|${entry.key}` }, entry, { upsert: true });
@@ -183,6 +219,7 @@ export async function createMongoStore(db) {
       await projects.deleteOne({ _id: projectId });
       await cards.deleteMany({ project: projectId });
       await registry.deleteMany({ project: projectId });
+      await topics.deleteMany({ project: projectId });
       await files.deleteMany({ project: projectId });
       await fileVersions.deleteMany({ project: projectId });
       await uploads.deleteMany({ project: projectId });
@@ -225,6 +262,9 @@ export async function createMongoStore(db) {
     },
     async threadEventsSince(projectId, thread, sinceMs) {
       return (await events.find({ project: projectId, thread, at: { $gte: sinceMs } }).sort({ seq: 1 }).toArray()).map(event);
+    },
+    async threadNames(projectId) {
+      return events.distinct('thread', { project: projectId });
     },
     async latestSeqFor(projectId, participantId) {
       const [d] = await events

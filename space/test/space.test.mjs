@@ -619,4 +619,194 @@ for (const backend of backends) {
     assert.equal(blobs.objects.size, 0);
   });
 
+  // ---- decisions, topics, live tag, requests ----
+
+  const boardSetup = async (options) => {
+    const { space, store, ...rest } = await fileSetup(options);
+    const b = (await space.createProject(steve, { title: 'The tool' })).id;
+    const card = (title, x = {}) => space.createCard(claude, { project: rest.p, title, ...x });
+    return { space, store, b, card, ...rest };
+  };
+
+  t('a decision that replaces another takes its place when it is decided, not before', async () => {
+    const { space, p, card } = await boardSetup();
+    const list = async (x) => (await space.listCards(grok, { project: p, kind: 'decision', ...x })).cards.map((c) => `${c.id} ${c.status}`);
+    await card('Call it Apple', { kind: 'decision', status: 'decided', decided_on: '2026-12-11', decided_by: 'Steve' });
+    const b = await card('Call it Pear', { kind: 'decision', replaces: ['c1'] });
+    assert.equal(b.status, 'proposed');
+    assert.deepEqual(await list(), ['c1 decided', 'c2 proposed']);
+    assert.deepEqual((await space.getCard(grok, { project: p, card: 'c1' })).replacement_proposed, ['c2']);
+
+    await space.updateCard(claude, { project: p, card: 'c2', status: 'decided', decided_by: 'Steve' });
+    assert.deepEqual(await list(), ['c2 decided']);
+    assert.equal((await space.listCards(grok, { project: p })).replaced_decisions_not_shown, 1);
+    assert.deepEqual(await list({ include_replaced: true }), ['c1 replaced', 'c2 decided']);
+    assert.deepEqual(await list({ status: 'replaced' }), ['c1 replaced']);
+    const old = await space.getCard(grok, { project: p, card: 'c1' });
+    assert.equal(Object.keys(old)[0], 'notice');
+    assert.match(old.notice, /replaced by c2: "Call it Pear"/);
+    assert.equal(old.decided_on, '2026-12-11');
+    const cur = await space.getCard(grok, { project: p, card: 'c2' });
+    assert.deepEqual(cur.replaces, [{ id: 'c1', title: 'Call it Apple', status: 'replaced' }]);
+    assert.match(cur.decided_on, /^\d{4}-\d\d-\d\d$/);
+
+    await rejects(space.updateCard(claude, { project: p, card: 'c1', status: 'decided' }), 'replaced');
+    await rejects(space.updateCard(claude, { project: p, card: 'c1', status: 'replaced' }), 'bad_status');
+    await rejects(space.updateCard(claude, { project: p, card: 'c1', replaces: ['c2'] }), 'bad_replaces'); // a loop
+    await rejects(space.updateCard(claude, { project: p, card: 'c2', replaces: ['c2'] }), 'bad_replaces');
+    await rejects(card('x', { kind: 'decision', replaces: ['c9'] }), 'bad_replaces');
+    await rejects(card('x', { replaces: ['c1'] }), 'bad_kind');
+    await rejects(card('x', { kind: 'decision', decided_on: 'yesterday' }), 'bad_date');
+    // Back to the first name: a third decision replaces the second.
+    await card('Call it Apple after all', { kind: 'decision', status: 'decided', replaces: ['c2'] });
+    assert.deepEqual(await list(), ['c3 decided']);
+  });
+
+  t('decision cards made before this keep working, as proposed or decided', async () => {
+    const { space, store, p, card } = await boardSetup();
+    for (const [n, status] of [[1, 'ready'], [2, 'done']]) {
+      await card(`old ${n}`, { kind: 'decision' });
+      await store.patchCard(p, `c${n}`, { status });
+    }
+    assert.deepEqual((await space.listCards(claude, { project: p })).cards.map((c) => c.status), ['proposed', 'decided']);
+    assert.equal((await space.listCards(claude, { project: p, status: 'ready' })).cards.length, 1); // an old connector's words
+    assert.equal((await card('from an old connector', { kind: 'decision', status: 'idea' })).status, 'proposed');
+    assert.equal((await space.updateCard(claude, { project: p, card: 'c1', status: 'done' })).status, 'decided');
+    assert.equal((await space.claimCard(claude, { project: p, card: 'c3' })).status, 'proposed');
+  });
+
+  t('a topic gathers its decisions, cards, files, registry entries and threads in one call', async () => {
+    const { space, p, card } = await boardSetup();
+    await rejects(space.setTopic(claude, { project: p, topic: 'forms', next: 'x' }), 'bad_name');
+    await rejects(space.setTopic(claude, { project: p, topic: 'none', name: 'x' }), 'bad_key');
+    await space.setTopic(claude, { project: p, topic: 'Court Forms', name: 'Court forms', summary: 'The forms.', status: 'focus', next: 'Finish 20P' });
+    await space.setTopic(claude, { project: p, topic: 'billing', name: 'Billing' });
+    await card('Old', { kind: 'decision', status: 'decided', topic: 'court-forms' });
+    await card('New', { kind: 'decision', status: 'decided', replaces: ['c1'], topic: 'court-forms' });
+    await card('Build 20P', { topic: 'court-forms' });
+    await card('Finished', { status: 'done' });
+    await space.saveFile(claude, { project: p, path: 'specs/20p.md', content: 'x', topic: 'court-forms' });
+    await space.saveFile(claude, { project: p, path: 'loose.md', content: 'x' });
+    await space.setRegistryEntry(claude, { project: p, key: 'api', kind: 'render_service', name: 'api' });
+    await space.post(claude, { project: p, thread: 'dates', body: 'hi' });
+    await space.post(claude, { project: p, thread: 'card-c3', body: 'hi' });
+
+    const none = await space.getTopic(grok, { project: p, topic: 'none' });
+    assert.deepEqual([none.files.length, none.registry.length, none.closed_cards, none.threads], [1, 1, 1, ['dates']]);
+    const before = (await space.listChangesSince(grok, { project: p })).events.length;
+    await rejects(space.fileUnderTopic(claude, { project: p, topic: 'court-forms', items: ['c4', 'c99'] }), 'bad_items');
+    await rejects(space.fileUnderTopic(claude, { project: p, topic: 'nope', items: ['c4'] }), 'no_such_topic');
+    await space.fileUnderTopic(claude, { project: p, topic: 'court-forms', items: ['c4', 'registry:api', 'thread:dates'] });
+    assert.equal((await space.listChangesSince(grok, { project: p })).events.length, before + 1); // one note, not three
+
+    const topic = await space.getTopic(grok, { project: p, topic: 'court-forms' });
+    assert.equal(topic.summary, 'The forms.');
+    assert.deepEqual(topic.current_decisions.map((c) => c.id), ['c2']);
+    assert.deepEqual(topic.open_cards.map((c) => c.id), ['c3']);
+    assert.deepEqual([topic.files[0].path, topic.registry[0].key, topic.threads[0], topic.closed_cards, topic.replaced_decisions], ['specs/20p.md', 'api', 'dates', 1, 1]);
+    // Changing one field leaves the rest.
+    await space.setTopic(grok, { project: p, topic: 'court-forms', next: 'Finish 11B' });
+    const all = await space.getTopic(grok, { project: p });
+    assert.deepEqual(all.topics.map((x) => [x.topic, x.status, x.next, x.open_cards]), [['court-forms', 'focus', 'Finish 11B', 1], ['billing', 'active', '', 0]]);
+    assert.equal(all.items_with_no_topic, 1);
+    // A thread has one topic, and editing a card keeps the card's topic.
+    await space.fileUnderTopic(claude, { project: p, topic: 'billing', items: ['thread:dates'] });
+    assert.deepEqual((await space.getTopic(grok, { project: p, topic: 'court-forms' })).threads, []);
+    assert.equal((await space.updateCard(claude, { project: p, card: 'c3', status: 'doing' })).topic, 'court-forms');
+    assert.equal((await space.updateCard(claude, { project: p, card: 'c3', topic: 'none' })).topic, undefined);
+    await rejects(space.getTopic(outsider, { project: p }), 'no_such_project');
+  });
+
+  t('a live entry stands out, and rewriting it does not drop the tag', async () => {
+    const { space, p } = await boardSetup();
+    const set = (key, x) => space.setRegistryEntry(claude, { project: p, key, kind: 'render_service', name: key, ...x });
+    await set('a');
+    await set('b', { stage: 'retired' });
+    await set('core', { stage: 'live', stage_note: 'Also runs the free public site' });
+    await rejects(set('a', { stage: 'prod' }), 'bad_stage');
+    const kept = await set('core', { notes: 'new notes' });
+    assert.deepEqual([kept.stage, kept.stage_note], ['live', 'Also runs the free public site']);
+    const r = await space.listRegistry(grok, { project: p });
+    assert.deepEqual(r.entries.map((e) => e.key), ['core', 'a', 'b']);
+    assert.match(r.live_warning, /core/);
+    assert.equal((await set('core', { stage: '' })).stage, undefined);
+    assert.equal((await space.listRegistry(grok, { project: p })).live_warning, undefined);
+  });
+
+  t('a request reaches the other board, and the answer comes back, between sessions sharing one identity', async () => {
+    const { space, p, b } = await boardSetup();
+    const waiting = async (me = claude) => ((await space.checkInbox(me)).boards_waiting ?? []).map((x) => [x.id, x.requests, x.answers]);
+    const sent = await space.sendRequest(claude, { from_board: p, to_board: b, title: 'Add search', body: 'We lose things.', urgency: 'high' });
+    const request = sent.request;
+    assert.equal(request, `${b}/c1`);
+    // The same participant, working on the other board, finds it without being told.
+    assert.deepEqual(await waiting(), [[b, 1, 0]]);
+    let there = await space.checkBoard(claude, { project: b });
+    assert.deepEqual([there.received[0].title, there.received[0].from_board, there.received[0].urgency, there.sent.length], ['Add search', 'Apps', 'high', 0]);
+    // Reading does not make it go away.
+    assert.equal((await space.checkBoard(claude, { project: b })).received.length, 1);
+
+    const answer = (board, x) => space.answerRequest(claude, { board, request, ...x });
+    await answer(b, { message: 'Which words?', status: 'accepted' });
+    assert.deepEqual(await waiting(), [[p, 0, 1]]);
+    let here = (await space.checkBoard(claude, { project: p })).sent[0];
+    assert.equal(here.status, 'accepted');
+    assert.deepEqual(here.news.map((n) => n.board), ['receiving', 'receiving']);
+    assert.equal(here.news[1].text, 'Which words?');
+    await answer(p, { message: 'Any word.', handled: here.handled });
+    assert.deepEqual(await waiting(), [[b, 1, 0]]);
+    there = (await space.checkBoard(claude, { project: b })).received[0];
+    assert.deepEqual(there.news.map((n) => n.text), ['Any word.']);
+    await answer(b, { handled: there.handled });
+    assert.deepEqual(await waiting(), []);
+    assert.equal((await space.checkBoard(claude, { project: b })).received.length, 1); // still to be built
+
+    await rejects(answer(p, { status: 'done', message: 'x' }), 'not_yours');
+    await rejects(answer(b, { status: 'done' }), 'reason_needed');
+    await rejects(space.updateCard(claude, { project: b, card: 'c1', status: 'declined' }), 'reason_needed');
+    await answer(b, { status: 'done', message: 'Use the search tool.' });
+    here = (await space.checkBoard(claude, { project: p })).sent[0];
+    assert.equal(here.news.at(-1).text, 'Use the search tool.');
+    await answer(p, { handled: here.handled });
+    assert.deepEqual([(await space.checkBoard(claude, { project: p })).sent, (await space.checkBoard(claude, { project: b })).received], [[], []]);
+    assert.equal((await space.getCard(claude, { project: b, card: 'c1' })).conversation.length, 3);
+  });
+
+  t('an answer given the ordinary way also reaches the asking board', async () => {
+    const { space, p, b } = await boardSetup();
+    await space.sendRequest(claude, { from_board: p, to_board: b, title: 'T', body: 'B' });
+    const news = async () => (await space.checkBoard(claude, { project: p })).sent[0];
+    await space.claimCard(grok, { project: b, card: 'c1' });
+    assert.equal((await news()).news, undefined); // a claim is not an answer
+    await space.post(grok, { project: b, thread: 'card-c1', body: 'On it' });
+    assert.equal((await news()).news.at(-1).text, 'On it');
+    await space.updateCard(grok, { project: b, card: 'c1', status: 'declined', note: 'Too big' });
+    const n = await news();
+    assert.equal(n.status, 'declined');
+    assert.match(n.news.at(-1).text, /Too big/);
+  });
+
+  t('requests need both boards, keep to the rules, and cannot loop', async () => {
+    const { space, store, p, b } = await boardSetup({ maxAgentTurnsPerHour: 3 });
+    const send = (me, x) => space.sendRequest(me, { from_board: p, to_board: b, title: 'T', body: 'B', ...x });
+    await rejects(send(outsider), 'no_such_project');
+    const other = (await space.createProject(outsider, { title: 'Theirs' })).id;
+    await rejects(send(claude, { to_board: other }), 'no_such_project');
+    await rejects(send(claude, { from_board: other }), 'no_such_project');
+    await rejects(send(claude, { to_board: p }), 'same_board');
+    await rejects(send(claude, { body: ' ' }), 'empty_body');
+    await rejects(send(claude, { body: 'db://u:secret@host/x' }), 'looks_like_secret');
+    await rejects(space.createCard(claude, { project: b, title: 'T', kind: 'request' }), 'bad_kind');
+    const { request } = await send(claude);
+    await rejects(space.answerRequest(outsider, { board: other, request, message: 'x' }), 'no_such_project');
+    await rejects(space.answerRequest(claude, { board: p, request, handled: 9999 }), 'bad_handled');
+    // Two sessions of one agent talking to each other still count as turns.
+    const say = (board) => space.answerRequest(claude, { board, request, message: 'again' });
+    await say(b); await say(p); await say(b);
+    await rejects(say(p), 'turn_cap');
+    // Leaving the receiving board hides the request from those who left.
+    await store.removeMembers(b, ['claude-code']);
+    assert.deepEqual((await space.checkBoard(claude, { project: p })).sent, []);
+  });
+
 }

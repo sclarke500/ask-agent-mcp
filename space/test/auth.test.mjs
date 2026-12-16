@@ -414,8 +414,12 @@ t('signing out ends the session', async () => {
   assert.equal((await get('/home', steve)).status, 302);
 });
 
+// One connection for the tests below: registering an agent is rate limited.
+let claudeConnected;
+const claudeToken = async () => (await (claudeConnected ??= connect('Claude', 'code-steve'))).tokens.access_token;
+
 t('two agents work a board through the tools, and the person reads it on the website', async () => {
-  const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const claude = await claudeToken();
   const grok = (await connect('Cursor', 'code-steve')).tokens.access_token;
   const p = (await tool(claude, 'create_project', { title: 'Forms world' })).id;
 
@@ -442,8 +446,8 @@ t('two agents work a board through the tools, and the person reads it on the web
   const board = await get(`/board/${p}`, steve);
   assert.equal(board.status, 200);
   const html = await board.text();
-  assert.match(html, /<h2>Decisions<\/h2><details>.*One cluster per app/s);
-  assert.match(html, /<h3>Doing/);
+  assert.match(html, /<summary>Current decisions \(1\)<\/summary>.*One cluster per app/s);
+  assert.match(html, /<h2>In progress<\/h2><details[^>]*><summary><strong>Fee table/);
   assert.match(html, /claimed by Claude/);
   assert.match(html, /Agreed &lt;b&gt;scope&lt;\/b&gt;/);
   assert.match(html, /Deploys from &lt;main&gt;\./);
@@ -455,8 +459,56 @@ t('two agents work a board through the tools, and the person reads it on the web
   assert.equal((await get(`/board/${p}`)).status, 302);
 });
 
+t('topics, decisions and a request between boards, through the tools and on the website', async () => {
+  const claude = await claudeToken();
+  const p = (await tool(claude, 'create_project', { title: 'App <one>' })).id;
+  const b = (await tool(claude, 'create_project', { title: 'The hub' })).id;
+  await tool(claude, 'set_topic', { project: p, topic: 'names', name: 'Product <names>', status: 'focus', next: 'Pick a <name>', summary: 'See <script>x</script> **this**' });
+  await tool(claude, 'create_card', { project: p, title: 'Call it Apple', kind: 'decision', status: 'decided', topic: 'names' });
+  await tool(claude, 'create_card', { project: p, title: 'Call it Pear', kind: 'decision', replaces: ['c1'], topic: 'names' });
+  await tool(claude, 'save_file', { project: p, path: 'names.md', content: 'x', topic: 'names' });
+  await tool(claude, 'set_registry_entry', { project: p, key: 'core', kind: 'render_service', name: 'core', stage: 'live', stage_note: 'Runs the free site', topic: 'names' });
+
+  const steve = await webSignIn('code-steve');
+  const read = async (path) => {
+    const r = await get(path, steve);
+    assert.equal(r.status, 200, path);
+    return r.text();
+  };
+  const waiting = (html) => /<h2>Waiting for you<\/h2>(.*?)<h2>/s.exec(html)[1];
+  assert.match(waiting(await read(`/board/${p}`)), /Call it Pear.*Would replace <a[^>]*>Call it Apple/s);
+  await tool(claude, 'update_card', { project: p, card: 'c2', status: 'decided', decided_by: 'Steve' });
+  let html = await read(`/board/${p}`);
+  assert.match(waiting(html), /Nothing\./);
+  assert.match(html, /Replaced decisions \(1\).*No longer current\..*Call it Pear/s);
+  assert.match(html, /<span class="tag strong">live<\/span>/);
+  assert.match(html, /Next: Pick a &lt;name&gt;/);
+  const topic = await read(`/board/${p}/topic/names`);
+  assert.match(topic, /<strong>this<\/strong>/);
+  for (const x of [html, topic]) assert.ok(!/<script|<name>|<names>|<one>/.test(x));
+  await read(`/board/${p}/topic/none`);
+  assert.equal((await get(`/board/${p}/topic/nope`, steve)).status, 400);
+
+  const { request } = await tool(claude, 'send_request', { from_board: p, to_board: b, title: 'Add search', body: 'We lose things.' });
+  assert.deepEqual((await tool(claude, 'check_inbox')).boards_waiting.map((x) => x.id), [b]);
+  assert.equal((await tool(claude, 'check_board', { project: b })).received[0].request, request);
+  assert.match(waiting(await read(`/board/${b}`)), /Add search.*from App &lt;one&gt;/s);
+  assert.match((await tool(claude, 'answer_request', { board: b, request, status: 'declined' })).error, /reason_needed/);
+  await tool(claude, 'answer_request', { board: b, request, status: 'declined', message: 'Boards are small.' });
+  assert.match(await read(`/board/${p}`), /Asked of other boards.*Add search.*new answer/s);
+  const news = (await tool(claude, 'check_board', { project: p })).sent[0];
+  assert.equal(news.news.at(-1).text, 'Boards are small.');
+  await tool(claude, 'answer_request', { board: p, request, handled: news.handled });
+  assert.equal((await tool(claude, 'check_inbox')).boards_waiting, undefined);
+
+  const index = JSON.parse(strFromU8(unzipSync(new Uint8Array(await (await get(`/board/${p}/export`, steve)).arrayBuffer()))['board.json']));
+  assert.deepEqual([index.topics.length, index.cards.length, index.cards[0].replaced_by], [1, 2, 'c2']);
+  const dad = await webSignIn('code-dad');
+  assert.equal((await get(`/board/${p}/topic/names`, dad)).status, 400);
+});
+
 t('two agents write a text file together, and the person reads it on the website', async () => {
-  const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const claude = await claudeToken();
   const grok = (await connect('Cursor', 'code-steve')).tokens.access_token;
   const p = (await tool(claude, 'create_project', { title: 'Files: "one" / two' })).id;
   const line = (i) => `Item ${i}: something to do about this part of the plan.`;
@@ -502,7 +554,7 @@ t('two agents write a text file together, and the person reads it on the website
 });
 
 t('a PDF and an image are uploaded, come back the same, and go into the export', async () => {
-  const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const claude = await claudeToken();
   const p = (await tool(claude, 'create_project', { title: 'Uploads' })).id;
   const upload = async (path, type, bytes, rev) => {
     const u = await tool(claude, 'start_upload', { project: p, path, content_type: type, size: bytes.length, ...(rev ? { rev } : {}) });
