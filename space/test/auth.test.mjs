@@ -64,7 +64,7 @@ before(async () => {
   const app = express();
   auth.mount(app);
   (await createWeb({ db, core: space.core, store, auth, blobs: space.blobs, env: {} })).mount(app);
-  app.use(express.json());
+  app.use(express.json({ limit: '2mb' })); // as in server.js
   app.post('/mcp', auth.bearer, async (req, res) => {
     const me = await auth.participantFor(req.auth);
     const mcp = space.buildServer(me);
@@ -490,6 +490,9 @@ t('two agents write a text file together, and the person reads it on the website
   const raw = await get(`/board/${p}/file/f1/download?rev=1`, steve);
   assert.match(raw.headers.get('content-disposition'), /^attachment;.*plan\.md/);
   assert.equal(await raw.text(), content);
+
+  // The largest file allowed, in characters that take three bytes each.
+  assert.equal((await tool(claude, 'save_file', { project: p, path: 'big.md', content: '€'.repeat(200_000) })).size, 600_000);
 
   const dad = await webSignIn('code-dad');
   for (const path of ['', '/file/f1', '/file/f1/changes?rev=2', '/file/f1/download', '/export']) {
