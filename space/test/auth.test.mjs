@@ -11,6 +11,10 @@ import { initSpace } from '../index.js';
 import { createAuth } from '../auth.js';
 import { createWeb } from '../web.js';
 import { createMongoStore } from '../mongo-store.mjs';
+import { createGcs } from '../gcs.js';
+import { renderMarkdown } from '../web-files.js';
+import { startFakeGcs } from './fake-gcs.mjs';
+import { unzipSync, strFromU8 } from 'fflate';
 
 const URI = process.env.SPACE_TEST_MONGODB_URI;
 const PORT = 3207;
@@ -39,7 +43,7 @@ async function fakeGoogle(url, init = {}) {
   throw new Error(`unexpected fetch ${url}`);
 }
 
-let client, db, server;
+let client, db, server, gcs;
 
 before(async () => {
   if (!URI) return;
@@ -48,7 +52,8 @@ before(async () => {
   await client.connect();
   db = client.db(`space_auth_test_${process.pid}`);
   const store = await createMongoStore(db);
-  const space = await initSpace({ store });
+  gcs = await startFakeGcs(3208);
+  const space = await initSpace({ store, blobs: createGcs({ env: gcs.env }) });
   const auth = await createAuth({
     db,
     core: space.core,
@@ -58,7 +63,7 @@ before(async () => {
   });
   const app = express();
   auth.mount(app);
-  (await createWeb({ db, core: space.core, store, auth, env: {} })).mount(app);
+  (await createWeb({ db, core: space.core, store, auth, blobs: space.blobs, env: {} })).mount(app);
   app.use(express.json());
   app.post('/mcp', auth.bearer, async (req, res) => {
     const me = await auth.participantFor(req.auth);
@@ -74,6 +79,7 @@ before(async () => {
 after(async () => {
   if (!URI) return;
   await new Promise((r) => server.close(r));
+  await gcs.close();
   await db.dropDatabase();
   await client.close();
 });
@@ -154,6 +160,12 @@ async function connect(clientName, googleCode) {
 
 let rpcId = 0;
 async function tool(accessToken, name, args = {}) {
+  const r = await toolResult(accessToken, name, args);
+  if (r.http) return r;
+  return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text);
+}
+// Every block of the reply, for tools that answer with more than JSON.
+async function toolResult(accessToken, name, args = {}) {
   const r = await fetch(BASE + '/mcp', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${accessToken}` },
@@ -161,8 +173,7 @@ async function tool(accessToken, name, args = {}) {
   });
   if (r.status !== 200) return { http: r.status };
   const text = await r.text();
-  const result = JSON.parse((text.split('\n').find((l) => l.startsWith('data:')) ?? text).replace(/^data:\s*/, '')).result;
-  return result.isError ? { error: result.content[0].text } : JSON.parse(result.content[0].text);
+  return JSON.parse((text.split('\n').find((l) => l.startsWith('data:')) ?? text).replace(/^data:\s*/, '')).result;
 }
 
 const t = (name, fn) => test(name, { skip: !URI && 'set SPACE_TEST_MONGODB_URI to run' }, fn);
@@ -442,6 +453,138 @@ t('two agents work a board through the tools, and the person reads it on the web
   const dad = await webSignIn('code-dad');
   assert.equal((await get(`/board/${p}`, dad)).status, 400);
   assert.equal((await get(`/board/${p}`)).status, 302);
+});
+
+t('two agents write a text file together, and the person reads it on the website', async () => {
+  const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const grok = (await connect('Cursor', 'code-steve')).tokens.access_token;
+  const p = (await tool(claude, 'create_project', { title: 'Files: "one" / two' })).id;
+  const line = (i) => `Item ${i}: something to do about this part of the plan.`;
+  const content = `# Plan\n\n<script>alert(1)</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${Array.from({ length: 500 }, (_, i) => line(i)).join('\n')}`;
+  const made = await tool(claude, 'save_file', { project: p, path: 'plans/plan.md', content, note: 'first draft' });
+  assert.equal(made.rev, 1);
+  const read = await toolResult(grok, 'get_file', { project: p, file: 'plans/plan.md' });
+  assert.equal(read.content[1].text, content);
+
+  assert.equal((await tool(grok, 'edit_file', { project: p, file: made.id, rev: 1, edits: [{ old_text: 'Item 300: something', new_text: 'Item 300: nothing' }], note: 'done already' })).rev, 2);
+  assert.match((await tool(claude, 'edit_file', { project: p, file: made.id, rev: 1, edits: [{ old_text: '# Plan', new_text: '# The plan' }] })).error, /stale_file/);
+  const diff = (await toolResult(claude, 'diff_file', { project: p, file: made.id, from: 1 })).content[1].text;
+  assert.match(diff, /^-Item 300: something/m);
+  assert.match(diff, /^\+Item 300: nothing/m);
+  assert.ok(diff.length < 1000, 'only what changed');
+
+  const card = await tool(claude, 'create_card', { project: p, title: 'Follow the plan', files: [made.id] });
+  assert.equal((await tool(grok, 'get_card', { project: p, card: card.id })).files[0].rev, 2);
+
+  const steve = await webSignIn('code-steve');
+  const board = await (await get(`/board/${p}`, steve)).text();
+  assert.match(board, /<h3>plans\/<\/h3>/);
+  assert.match(board, new RegExp(`Files: <a href="/board/${p}/file/f1">`));
+  const shown = await (await get(`/board/${p}/file/f1`, steve)).text();
+  assert.ok(!shown.includes('<script>'), 'HTML in a document is shown as text');
+  assert.match(shown, /&lt;script&gt;/);
+  assert.match(shown, /<td>1<\/td>/);
+  assert.match(shown, /first draft/);
+  assert.match(await (await get(`/board/${p}/file/f1?rev=1`, steve)).text(), /an older version/);
+  assert.match(await (await get(`/board/${p}/file/f1/changes?rev=2`, steve)).text(), /<ins>\+Item 300: nothing/);
+  const raw = await get(`/board/${p}/file/f1/download?rev=1`, steve);
+  assert.match(raw.headers.get('content-disposition'), /^attachment;.*plan\.md/);
+  assert.equal(await raw.text(), content);
+
+  const dad = await webSignIn('code-dad');
+  for (const path of ['', '/file/f1', '/file/f1/changes?rev=2', '/file/f1/download', '/export']) {
+    assert.equal((await get(`/board/${p}${path}`, dad)).status, 400, path);
+    assert.equal((await get(`/board/${p}${path}`)).status, 302, path);
+  }
+});
+
+t('a PDF and an image are uploaded, come back the same, and go into the export', async () => {
+  const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
+  const p = (await tool(claude, 'create_project', { title: 'Uploads' })).id;
+  const upload = async (path, type, bytes, rev) => {
+    const u = await tool(claude, 'start_upload', { project: p, path, content_type: type, size: bytes.length, ...(rev ? { rev } : {}) });
+    assert.ok(u.url, JSON.stringify(u));
+    return { ...u, put: (body, headers = u.headers) => fetch(u.url, { method: 'PUT', headers, body }) };
+  };
+  const pdf = randomBytes(300_000);
+  const u = await upload('reports/Q1 (final).pdf', 'application/pdf', pdf);
+  assert.match((await tool(claude, 'finish_upload', { project: p, upload: u.upload })).error, /not_uploaded/);
+  assert.equal((await u.put(randomBytes(300_001))).status, 400); // a size other than the one stated
+  assert.equal((await u.put(pdf, { ...u.headers, 'content-type': 'text/html' })).status, 403); // the link covers the type
+  assert.equal((await u.put(pdf)).status, 200);
+  assert.equal((await u.put(pdf)).status, 412); // and works once
+  assert.equal((await tool(claude, 'list_files', { project: p })).files.length, 0);
+  const done = await tool(claude, 'finish_upload', { project: p, upload: u.upload });
+  assert.equal(done.rev, 1);
+
+  const got = await tool(claude, 'get_file', { project: p, file: done.id });
+  const back = await fetch(got.download_url);
+  assert.deepEqual(Buffer.from(await back.arrayBuffer()), pdf);
+  assert.match(back.headers.get('content-disposition'), /^attachment; filename\*=UTF-8''Q1%20%28final%29\.pdf$/);
+
+  const png = randomBytes(5000);
+  const i1 = await upload('logo.png', 'image/png', png);
+  await i1.put(png);
+  const logo = await tool(claude, 'finish_upload', { project: p, upload: i1.upload });
+  const seen = await toolResult(claude, 'get_file', { project: p, file: logo.id });
+  assert.deepEqual(Buffer.from(seen.content[1].data, 'base64'), png);
+  const png2 = randomBytes(6000);
+  const i2 = await upload('logo.png', 'image/png', png2, 1);
+  await i2.put(png2);
+  assert.equal((await tool(claude, 'finish_upload', { project: p, upload: i2.upload })).rev, 2);
+
+  await tool(claude, 'save_file', { project: p, path: 'a.md', content: 'one' });
+  await tool(claude, 'save_file', { project: p, path: 'a.md', content: 'two', rev: 1 });
+  await tool(claude, 'save_file', { project: p, path: 'old.md', content: 'old' });
+  await tool(claude, 'archive_file', { project: p, file: 'old.md' });
+
+  const steve = await webSignIn('code-steve');
+  const view = await get(`/board/${p}/file/${logo.id}`, steve);
+  assert.match(view.headers.get('content-security-policy'), /img-src http:\/\/127\.0\.0\.1:3208$/);
+  const src = /<img src="([^"]+)"/.exec(await view.text())[1].replaceAll('&amp;', '&');
+  assert.deepEqual(Buffer.from(await (await fetch(src)).arrayBuffer()), png2);
+
+  const zip = unzipSync(new Uint8Array(await (await get(`/board/${p}/export`, steve)).arrayBuffer()));
+  assert.deepEqual(Object.keys(zip).sort(), [
+    'archived/f4/old.md', 'board.json', 'files/a.md', 'files/logo.png', 'files/reports/Q1 (final).pdf', 'versions/f2/rev-1-logo.png', 'versions/f3/rev-1-a.md',
+  ]);
+  assert.deepEqual(Buffer.from(zip['files/reports/Q1 (final).pdf']), pdf);
+  assert.deepEqual(Buffer.from(zip['versions/f2/rev-1-logo.png']), png);
+  assert.equal(strFromU8(zip['files/a.md']), 'two');
+  const index = JSON.parse(strFromU8(zip['board.json']));
+  assert.equal(index.files.length, 4);
+  assert.ok(index.posts.length >= 6);
+
+  // Leaving as the last person names the number of files, and only then deletes.
+  const csrf = csrfOf(await home(steve));
+  const leave = (x) => postForm('/home/leave', { csrf, project: p, ...x }, steve);
+  assert.match(await (await leave({})).text(), /It holds 4 files/);
+  assert.equal((await leave({ confirm: 'delete', files: '3' })).status, 200);
+  assert.equal((await get(`/board/${p}`, steve)).status, 200);
+  assert.equal(gcs.objects.size, 3);
+  assert.equal((await leave({ confirm: 'delete', files: '4' })).status, 303);
+  assert.equal((await get(`/board/${p}`, steve)).status, 400);
+  assert.equal(gcs.objects.size, 0);
+});
+
+test('Markdown is shown without raw HTML, odd links or remote images', () => {
+  const html = renderMarkdown('<img src=x onerror=y>\n\n[a](javascript:alert(1)) [b](https://ok.example/) [c](data:text/html,x) ![pic](https://track.example/x.png)');
+  assert.ok(!/<img|href="(?!https:\/\/ok)/.test(html));
+  assert.match(html, /<a href="https:\/\/ok\.example\/" rel="noreferrer noopener nofollow">b<\/a>/);
+  assert.match(html, /\[image: pic\]/);
+});
+
+test('a bad storage key switches uploads off and is not printed', () => {
+  const lines = [];
+  const was = console.error;
+  console.error = (...a) => lines.push(a.join(' '));
+  try {
+    assert.equal(createGcs({ env: { GCS_BUCKET: 'b', GCS_SERVICE_ACCOUNT: '{"private_key":"very-secret"}' } }), null);
+    assert.equal(createGcs({ env: {} }), null);
+  } finally {
+    console.error = was;
+  }
+  assert.ok(!lines.join().includes('very-secret'));
 });
 
 t('the local test sign-in cannot be switched on for a public address', async () => {

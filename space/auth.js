@@ -32,14 +32,14 @@ export const esc = (s) =>
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 
-export function page(res, status, title, body, { wide = false } = {}) {
+export function page(res, status, title, body, { wide = false, imagesFrom = null } = {}) {
   res
     .status(status)
     .set({
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
       "x-frame-options": "DENY",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'${imagesFrom ? `; img-src ${imagesFrom}` : ""}`,
       "referrer-policy": "no-referrer",
     })
     .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -59,6 +59,10 @@ a{color:#1c1b19}.brand a{color:inherit;text-decoration:none}
 h3{font-size:.95rem;margin:1.25rem 0 .25rem}details{border:1px solid #e6e4df;border-radius:8px;padding:.6rem .8rem;margin:.4rem 0}
 summary{cursor:pointer}.body{white-space:pre-wrap;margin:.75rem 0;font-size:.95rem}
 table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;vertical-align:top;padding:.4rem .5rem;border-bottom:1px solid #e6e4df}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
+.doc{margin:1rem 0;overflow-x:auto;overflow-wrap:anywhere}.doc h1{font-size:1.3rem;margin:1.5rem 0 .5rem}.doc h2{font-size:1.1rem}.doc h3{font-size:1rem}.doc table{width:auto;overflow-wrap:normal}
+pre{background:#f6f5f2;border:1px solid #e6e4df;border-radius:8px;padding:.75rem;font-size:.85rem;overflow-x:auto}pre.doc{white-space:pre-wrap}pre code{background:none;padding:0;word-break:normal}
+blockquote{margin:.75rem 0;padding-left:.9rem;border-left:3px solid #e6e4df;color:#55534e}.doc hr{border:0;border-top:1px solid #e6e4df}
+.diff ins{background:#e3f4e1;text-decoration:none}.diff del{background:#fbe4e1;text-decoration:none}
 .brand{font-weight:600;letter-spacing:.02em;color:#6b6a66;font-size:.85rem;margin:0 0 1rem}
 </style></head><body><main${wide ? ' class="wide"' : ""}><p class="brand"><a href="/">BusyBotHub</a></p>${body}</main></body></html>`);
 }

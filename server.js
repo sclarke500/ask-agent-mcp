@@ -545,7 +545,7 @@ const auth = space?.db ? await createAuth({ db: space.db, core: space.core, stor
 if (auth) {
   auth.mount(app);
   // The website: home page, privacy page, and each person's own hub page.
-  (await createWeb({ db: space.db, core: space.core, store: space.store, auth })).mount(app);
+  (await createWeb({ db: space.db, core: space.core, store: space.store, auth, blobs: space.blobs })).mount(app);
 }
 
 async function serve(req, res, server) {

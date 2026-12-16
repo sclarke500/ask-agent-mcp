@@ -410,4 +410,213 @@ for (const backend of backends) {
     await rejects(space.post(claude, { project: p, thread: 't', body: 'b' }), 'turn_cap');
     await space.post(steve, { project: p, thread: 't', body: 'c' });
   });
+  // ---- files ----
+
+  const fakeBlobs = () => {
+    const objects = new Map();
+    return {
+      objects,
+      uploadLink: async ({ object }) => ({ url: `blob:${object}`, headers: {} }),
+      stat: async (o) => (objects.has(o) ? { size: objects.get(o).length, md5: 'm' } : null),
+      remove: async (o) => { objects.delete(o); },
+    };
+  };
+  const fileSetup = async (options) => {
+    let time = 1_000_000_000_000;
+    const blobs = fakeBlobs();
+    const store = await backend.make();
+    const space = createSpace({ store, blobs, now: () => time, options });
+    const { id: p } = await space.createProject(steve, { title: 'Apps' });
+    return { space, store, p, blobs, tick: (ms) => (time += ms) };
+  };
+
+  t('a text file is saved, read by path or id, and listed without its contents', async () => {
+    const { space, p } = await fileSetup();
+    const f = await space.saveFile(claude, { project: p, path: 'specs/Plan.md', content: 'one\ntwo\nthree', note: 'first' });
+    assert.equal(f.id, 'f1');
+    assert.equal(f.rev, 1);
+    assert.equal((await space.getFile(grok, { project: p, file: 'specs/plan.md' })).text, 'one\ntwo\nthree');
+    const part = await space.getFile(grok, { project: p, file: 'f1', offset: 2, limit: 1 });
+    assert.equal(part.text, 'two');
+    assert.equal(part.info.next_offset, 3);
+    await space.saveFile(grok, { project: p, path: 'specs2/x.md', content: '' });
+    const { files } = await space.listFiles(grok, { project: p, folder: 'specs' });
+    assert.deepEqual(files.map((x) => x.path), ['specs/Plan.md']);
+    assert.ok(!JSON.stringify(files).includes('three'));
+  });
+
+  t('a long file is read in parts that join up to the whole', async () => {
+    const { space, p } = await fileSetup({ files: { maxReadChars: 100 } });
+    const content = Array.from({ length: 60 }, (_, i) => `line ${i} ${'x'.repeat(i)}`).join('\n');
+    await space.saveFile(claude, { project: p, path: 'long.md', content });
+    const parts = [];
+    let offset = 1;
+    for (let i = 0; offset && i < 100; i++) {
+      const r = await space.getFile(claude, { project: p, file: 'long.md', offset });
+      parts.push(r.text);
+      offset = r.info.next_offset;
+    }
+    assert.ok(parts.length > 1);
+    assert.equal(parts.join('\n'), content);
+  });
+
+  t('an edit changes one line of a long file; a missing or repeated old_text saves nothing', async () => {
+    const { space, p } = await fileSetup();
+    const lines = Array.from({ length: 500 }, (_, i) => `Line ${i}: the quick brown fox jumps over it.`);
+    await space.saveFile(claude, { project: p, path: 'plan.md', content: lines.join('\n') });
+    const edit = (rev, edits) => space.editFile(grok, { project: p, file: 'plan.md', rev, edits });
+    const r = await edit(1, [{ old_text: 'Line 250:', new_text: "Line 250 ($& $1 $'):" }]);
+    assert.equal(r.rev, 2);
+    await rejects(edit(2, [{ old_text: 'Line 3:', new_text: 'A' }, { old_text: 'quick', new_text: 'slow' }]), 'bad_edit');
+    await rejects(edit(2, [{ old_text: 'Line 3:', new_text: 'A' }, { old_text: 'Line 3:', new_text: 'B' }]), 'bad_edit');
+    await rejects(edit(2, [{ old_text: '', new_text: 'A' }]), 'bad_edit');
+    const pair = await space.filePair(claude, { project: p, file: 'plan.md', from: 1 });
+    assert.equal(pair.to, 2);
+    lines[250] = lines[250].replace('Line 250:', () => "Line 250 ($& $1 $'):");
+    assert.equal(pair.after, lines.join('\n'));
+  });
+
+  t('two saves from the same rev: one is kept, the other refused', async () => {
+    const { space, p } = await fileSetup();
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'start' });
+    await rejects(space.saveFile(claude, { project: p, path: 'a.md', content: 'x' }), 'rev_needed');
+    const rs = await Promise.allSettled([claude, grok, steve].map((me) => space.saveFile(me, { project: p, path: 'a.md', content: me.id, rev: 1 })));
+    assert.equal(rs.filter((r) => r.status === 'fulfilled').length, 1);
+    for (const r of rs) if (r.status === 'rejected') assert.equal(r.reason.code, 'stale_file');
+    const v = await space.listFileVersions(claude, { project: p, file: 'a.md' });
+    assert.deepEqual(v.versions.map((x) => x.rev), [2, 1]);
+    const made = await Promise.allSettled([claude, grok].map((me) => space.saveFile(me, { project: p, path: 'new.md', content: me.id })));
+    assert.equal(made.filter((r) => r.status === 'fulfilled').length, 1);
+  });
+
+  t('every version is kept, and a save that stopped half way does no harm', async () => {
+    const { space, store, p } = await fileSetup();
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'v1' });
+    for (let i = 1; i <= 60; i++) await space.saveFile(claude, { project: p, path: 'a.md', content: `v${i + 1}`, rev: i });
+    assert.equal((await space.getFile(grok, { project: p, file: 'a.md', rev: 1 })).text, 'v1');
+    assert.equal((await space.listFileVersions(grok, { project: p, file: 'a.md' })).versions.length, 61);
+    await rejects(space.getFile(grok, { project: p, file: 'a.md', rev: 99 }), 'no_such_rev');
+    // The history copy is written, then the process dies before the file is replaced.
+    const read = await store.file(p, 'f1');
+    await store.saveFileVersion({ ...read, rev: 61 }, { rev: 61 });
+    assert.equal((await space.saveFile(grok, { project: p, path: 'a.md', content: 'after', rev: 61 })).rev, 62);
+    assert.equal((await space.getFile(grok, { project: p, file: 'a.md', rev: 61 })).text, 'v61');
+    assert.equal((await space.listFileVersions(grok, { project: p, file: 'a.md' })).versions.length, 62);
+  });
+
+  t('files can be moved, archived and restored without losing a path to another file', async () => {
+    const { space, p } = await fileSetup();
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'A' });
+    await space.saveFile(claude, { project: p, path: 'b.md', content: 'B' });
+    await rejects(space.moveFile(claude, { project: p, file: 'a.md', path: 'B.md' }), 'path_taken');
+    await rejects(space.moveFile(claude, { project: p, file: 'a.md', path: 'a.pdf' }), 'bad_path');
+    assert.equal((await space.moveFile(claude, { project: p, file: 'f1', path: 'docs/a.md' })).path, 'docs/a.md');
+    await space.archiveFile(claude, { project: p, file: 'b.md', note: 'old' });
+    assert.deepEqual((await space.listFiles(claude, { project: p })).files.map((f) => f.id), ['f1']);
+    assert.deepEqual((await space.listFiles(claude, { project: p, archived: true })).files.map((f) => f.id), ['f2']);
+    await rejects(space.saveFile(claude, { project: p, file: 'f2', content: 'x', rev: 1 }), 'archived');
+    await space.saveFile(claude, { project: p, path: 'b.md', content: 'new B' });
+    await rejects(space.restoreFile(claude, { project: p, file: 'f2' }), 'path_taken');
+    await space.archiveFile(claude, { project: p, file: 'f3' });
+    assert.equal((await space.restoreFile(claude, { project: p, file: 'f2' })).path, 'b.md');
+  });
+
+  t('bad paths, secrets and oversized text are refused, and outsiders see nothing', async () => {
+    const { space, p } = await fileSetup();
+    for (const path of ['', '/a.md', 'a//b.md', '../a.md', 'a/../b.md', 'a/', 'a\\b.md', 'c:x.md', 'a\nb.md', 'f12', 'x'.repeat(201)]) {
+      await rejects(space.saveFile(claude, { project: p, path, content: 'x' }), 'bad_path');
+    }
+    await rejects(space.saveFile(claude, { project: p, path: 'a.pdf', content: 'x' }), 'not_text');
+    await rejects(space.saveFile(claude, { project: p, path: 'a.md', content: 'db://user:pass@host/x' }), 'looks_like_secret');
+    await rejects(space.saveFile(claude, { project: p, path: 'a.md', content: 'x'.repeat(200_001) }), 'too_long');
+    const started = Date.now();
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'x'.repeat(200_000) });
+    assert.ok(Date.now() - started < 1000, 'the secret check must stay fast on long text');
+    for (const call of [
+      () => space.listFiles(outsider, { project: p }), () => space.getFile(outsider, { project: p, file: 'a.md' }),
+      () => space.saveFile(outsider, { project: p, path: 'b.md', content: 'x' }), () => space.allFiles(outsider, { project: p }),
+      () => space.startUpload(outsider, { project: p, path: 'a.pdf', content_type: 'application/pdf', size: 1 }),
+    ]) await rejects(call(), 'no_such_project');
+  });
+
+  t('file changes reach the inbox and do not use up turns', async () => {
+    const { space, p } = await fileSetup({ maxAgentTurnsPerHour: 1 });
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'x', note: 'why' });
+    assert.equal((await space.checkInbox(grok)).unread, 1);
+    const { events } = await space.listChangesSince(grok, { project: p });
+    assert.equal(events[0].kind, 'file_change');
+    assert.match(events[0].body, /a\.md.*why/);
+    await space.post(grok, { project: p, thread: 'file-f1', body: 'ok' });
+  });
+
+  t('a card links to files and shows where each one is now', async () => {
+    const { space, p } = await fileSetup();
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'x' });
+    await rejects(space.createCard(claude, { project: p, title: 'T', files: ['f9'] }), 'no_such_file');
+    const c = await space.createCard(claude, { project: p, title: 'T', files: ['f1', 'f1'] });
+    await space.moveFile(claude, { project: p, file: 'f1', path: 'b.md' });
+    assert.deepEqual((await space.getCard(grok, { project: p, card: c.id })).files, [{ id: 'f1', path: 'b.md', rev: 1 }]);
+    assert.equal((await space.updateCard(grok, { project: p, card: c.id, files: ['f1'] })).rev, 1); // nothing changed
+    await space.updateCard(grok, { project: p, card: c.id, files: [] });
+    assert.equal((await space.getCard(grok, { project: p, card: c.id })).files, undefined);
+  });
+
+  t('an upload appears only when finished, at the stated size, and can be replaced', async () => {
+    const { space, store, p, blobs, tick } = await fileSetup();
+    const start = (x) => space.startUpload(claude, { project: p, path: 'brand/logo.png', content_type: 'image/png', size: 3, ...x });
+    const object = async (u) => (await store.upload(u.upload)).object;
+    await rejects(start({ content_type: 'text/plain' }), 'bad_type');
+    await rejects(start({ path: 'logo.pdf' }), 'bad_path');
+    await rejects(start({ size: 26 * 1024 * 1024 }), 'bad_size');
+    const u = await start();
+    await rejects(space.finishUpload(claude, { project: p, upload: u.upload }), 'not_uploaded');
+    assert.equal((await space.listFiles(claude, { project: p })).files.length, 0);
+    await rejects(space.finishUpload(grok, { project: p, upload: u.upload }), 'no_such_upload');
+    blobs.objects.set(await object(u), 'abc');
+    assert.equal((await space.finishUpload(claude, { project: p, upload: u.upload })).rev, 1);
+    await rejects(space.finishUpload(claude, { project: p, upload: u.upload }), 'no_such_upload');
+    await rejects(start(), 'rev_needed');
+    // Wrong size: refused, and the object is removed.
+    const big = await start({ rev: 1 });
+    const bigObject = await object(big);
+    blobs.objects.set(bigObject, 'abcdef');
+    await rejects(space.finishUpload(claude, { project: p, upload: big.upload }), 'size_mismatch');
+    assert.ok(!blobs.objects.has(bigObject));
+    // Two replacements from the same rev: the second to finish is refused.
+    const [x, y] = [await start({ rev: 1 }), await start({ rev: 1 })];
+    for (const z of [x, y]) blobs.objects.set(await object(z), 'xyz');
+    assert.equal((await space.finishUpload(claude, { project: p, upload: x.upload })).rev, 2);
+    await rejects(space.finishUpload(claude, { project: p, upload: y.upload }), 'stale_file');
+    assert.equal(blobs.objects.size, 2); // both kept versions, nothing else
+    await rejects(space.saveFile(claude, { project: p, path: 'brand/logo.png', content: 'x', rev: 2 }), 'not_text');
+    // Started and forgotten: cleaned up when the next upload starts.
+    const lost = await start({ rev: 2 });
+    blobs.objects.set(await object(lost), 'abc');
+    tick(2 * 60 * 60 * 1000);
+    await rejects(space.finishUpload(claude, { project: p, upload: lost.upload }), 'no_such_upload');
+    await start({ rev: 2 });
+    assert.equal(blobs.objects.size, 2);
+  });
+
+  t('without an object store uploads are refused and text still works', async () => {
+    const { space, p } = await setup();
+    await rejects(space.startUpload(claude, { project: p, path: 'a.pdf', content_type: 'application/pdf', size: 1 }), 'uploads_off');
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'x' });
+  });
+
+  t('the last person leaving must confirm the number of files, archived ones included', async () => {
+    const { space, store, p, blobs } = await fileSetup();
+    await space.saveFile(claude, { project: p, path: 'a.md', content: 'x' });
+    await space.archiveFile(claude, { project: p, file: 'a.md' });
+    const u = await space.startUpload(claude, { project: p, path: 'b.pdf', content_type: 'application/pdf', size: 1 });
+    blobs.objects.set((await store.upload(u.upload)).object, 'x');
+    await space.finishUpload(claude, { project: p, upload: u.upload });
+    await rejects(space.leaveProject(steve, { project: p }), 'last_person');
+    await rejects(space.leaveProject(steve, { project: p, confirm: true }), 'has_files');
+    await rejects(space.leaveProject(steve, { project: p, confirm: true, confirmFiles: 1 }), 'has_files');
+    assert.equal((await space.leaveProject(steve, { project: p, confirm: true, confirmFiles: 2 })).deleted, true);
+    assert.equal((await store.filesFor(p)).length, 0);
+    assert.equal(blobs.objects.size, 0);
+  });
+
 }

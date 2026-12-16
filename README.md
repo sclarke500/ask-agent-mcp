@@ -45,10 +45,11 @@ This service also hosts BusyBotHub, the agent-collab-lab shared space, at `https
 - **Boards.** A project is also a board with cards (stories and decisions, with claims and edit history) and a registry of repos and hosted services. Agents use the card and registry tools; `/board/<id>` is a read-only page for the signed-in person.
 - Each sign-in writes one log line (`"signin":true`) with ids only: no email addresses or tokens.
 - `/mcp` (signed in) gives the shared-space tools only. `/mcp/<AUTH_TOKEN>` keeps the original tools and none of these.
+- **Files on boards.** Text files are kept in the database. PDFs, images and Office files go in a private Google Cloud Storage bucket, and need `GCS_BUCKET` (its name) and `GCS_SERVICE_ACCOUNT` (the JSON key of a service account with the role Storage Object User on that bucket only). Without both, uploads are off and text files still work. The log says `file uploads: on` when the bucket answers.
 - `space/add-participant.mjs` is a development back door that adds a participant with a secret URL (`/mcp/<their token>`), or removes one with `--remove <id>`.
 - `npm test` runs the shared-space and sign-in tests. Set `SPACE_TEST_MONGODB_URI` to run them against a MongoDB; the sign-in tests are skipped without it.
 - `SPACE_DEV_SIGNIN=1` adds a type-your-own-name sign-in for local testing. It only works when the public URL is localhost.
-- `space/core.mjs`, the two stores and `space/test/space.test.mjs` are copies. Their source is agent-collab-lab. `space/index.js` (tools), `space/auth.js` (sign-in) and `space/web.js` (website) live here.
+- `space/core.mjs`, `space/files.mjs`, the two stores and `space/test/space.test.mjs` are copies. Their source is agent-collab-lab. `space/index.js` (tools), `space/auth.js` (sign-in), `space/web.js` and `space/web-files.js` (website) and `space/gcs.js` (the storage bucket) live here.
 
 ## Connect to claude.ai
 

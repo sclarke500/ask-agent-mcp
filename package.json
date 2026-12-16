@@ -12,7 +12,10 @@
   "license": "ISC",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
+    "diff": "^9.0.0",
     "express": "^5.2.1",
+    "fflate": "^0.8.4",
+    "markdown-it": "^15.1.0",
     "mongodb": "^6.22.0",
     "zod": "^4.5.4"
   },

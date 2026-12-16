@@ -9,6 +9,7 @@
 // before any of these functions run. It is never an argument or text in a post.
 
 import { randomBytes } from 'node:crypto';
+import { createFiles } from './files.mjs';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -43,7 +44,8 @@ export function parseCursor(cursor, project) {
 // to nobody and written by someone else.
 export const isFor = (ev, id) => ev.to.includes(id) || (ev.to.length === 0 && ev.author !== id);
 
-export function createSpace({ store, now = () => Date.now(), options = {} }) {
+// blobs: where uploaded files are kept (see files.mjs). Without it, uploads are off.
+export function createSpace({ store, blobs = null, now = () => Date.now(), options = {} }) {
   const opts = { ...DEFAULTS, ...options };
 
   async function memberProject(me, projectId) {
@@ -131,7 +133,7 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
         to: e.to,
         at: new Date(e.at).toISOString(),
         for_you: isFor(e, me.id),
-        ...(e.kind === 'card' ? { kind: 'card_change' } : {}),
+        ...(e.kind === 'card' || e.kind === 'file' ? { kind: `${e.kind}_change` } : {}),
         body: e.body,
       })),
       next_cursor: makeCursor(p.id, page.length ? page[page.length - 1].seq : after),
@@ -155,7 +157,7 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     let turns = 0;
     let last = null;
     for (const e of recent) {
-      if (e.kind === 'card') continue; // a note that a card changed is not a turn in the conversation
+      if (e.kind === 'card' || e.kind === 'file') continue; // a note that something changed is not a turn in the conversation
       if (e.authorKind !== 'agent') {
         turns = 0;
         last = null;
@@ -284,7 +286,7 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
   // is the last person: a project nobody is in could never be reached again,
   // except by someone holding an old invite. So the last person leaving
   // deletes it, with its posts and invites, and must say so with confirm.
-  async function leaveProject(me, { project, confirm = false }) {
+  async function leaveProject(me, { project, confirm = false, confirmFiles = null }) {
     const p = await memberProject(me, project);
     const ids = await circleOf(me.person);
     const rest = p.members.filter((id) => !ids.includes(id));
@@ -293,7 +295,15 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
       if (!confirm) {
         throw new SpaceError('last_person', 'You are the last person in this project. Leaving deletes it, with all its posts and invites. Confirm to go ahead.');
       }
+      // The board may hold the only copy of its files, so deleting them takes
+      // a second, explicit yes to the number of files there are right now.
+      const count = await files.countFiles(p.id);
+      if (count > 0 && Number(confirmFiles) !== count) {
+        throw new SpaceError('has_files', `This project holds ${count} file${count === 1 ? '' : 's'}. Deleting it deletes them and every version of them. Download them first, or confirm the number.`);
+      }
+      const objects = await store.objectsFor(p.id);
       await store.deleteProject(p.id);
+      await files.removeObjects(objects);
       return { project: p.id, left: ids.sort(), deleted: true };
     }
     await store.removeMembers(p.id, ids);
@@ -356,18 +366,19 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     return { p, c };
   }
 
-  // Adds the note that tells everyone else a card changed.
-  async function noteCardChange(me, p, cardId, text) {
+  // Adds a note that tells everyone else something on the board changed.
+  async function addEvent(me, p, { kind, thread, body }) {
     const seq = await store.nextSeq(p.id);
     await store.insertEvent({
-      id: makeCursor(p.id, seq), project: p.id, seq, kind: 'card', thread: cardThread(cardId), body: text,
+      id: makeCursor(p.id, seq), project: p.id, seq, kind, thread, body,
       author: me.id, authorKind: me.kind, onBehalfOf: me.person, to: [], at: now(),
     });
   }
+  const noteCardChange = (me, p, cardId, text) => addEvent(me, p, { kind: 'card', thread: cardThread(cardId), body: text });
 
   // Saves a changed card. Refused if someone else changed it since it was read.
   async function saveCard(me, p, c, changes, note) {
-    const fields = Object.keys(changes).filter((k) => changes[k] !== c[k]);
+    const fields = Object.keys(changes).filter((k) => JSON.stringify(changes[k]) !== JSON.stringify(c[k] ?? (k === 'files' ? [] : undefined)));
     if (!fields.length) return c;
     const t = now();
     const entry = {
@@ -378,15 +389,17 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     if (!(await store.replaceCard(next, c.rev))) {
       throw new SpaceError('stale_card', 'Not saved. Someone changed this card since you read it. Call get_card and try again.');
     }
-    const short = fields.filter((k) => k !== 'body').map((k) => `${k === 'claimedBy' ? 'claimed by' : k}: ${c[k] ?? 'nobody'} → ${changes[k] ?? 'nobody'}`);
+    const show = (v) => (Array.isArray(v) ? v.join(', ') || 'none' : v ?? 'nobody');
+    const short = fields.filter((k) => k !== 'body').map((k) => `${k === 'claimedBy' ? 'claimed by' : k}: ${show(k === 'files' ? c.files ?? [] : c[k])} → ${show(changes[k])}`);
     if (fields.includes('body')) short.push('description edited');
     await noteCardChange(me, p, c.id, `Card ${c.id} "${next.title}": ${short.join('; ')}.${note ? ` ${String(note).slice(0, 500)}` : ''}`);
     return next;
   }
 
-  async function createCard(me, { project, title, body = '', kind = 'story', status = 'idea', about = '' }) {
+  async function createCard(me, { project, title, body = '', kind = 'story', status = 'idea', about = '', files: fileIds }) {
     const p = await memberProject(me, project);
     const f = cleanCardFields({ title, body, kind, status, about });
+    if (fileIds?.length) f.files = await files.cleanFileIds(p.id, fileIds);
     if (f.title === undefined) throw new SpaceError('bad_title', 'A card needs a title.');
     const t = now();
     const id = `c${await store.nextCardNumber(p.id)}`;
@@ -410,10 +423,12 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
   }
 
   async function getCard(me, { project, card }) {
-    const { c } = await memberCard(me, project, card);
+    const { p, c } = await memberCard(me, project, card);
+    const linked = await files.linkedFiles(p.id, c.files);
     return {
       ...cardSummary(c),
       body: c.body,
+      ...(linked.length ? { files: linked } : {}),
       thread: cardThread(c.id),
       created_by: c.createdBy,
       history: c.history.map((h) => ({
@@ -426,9 +441,10 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
 
   // rev: the card's rev when you read it. Required to change the description,
   // so one writer cannot silently overwrite another.
-  async function updateCard(me, { project, card, rev, note, ...fields }) {
+  async function updateCard(me, { project, card, rev, note, files: fileIds, ...fields }) {
     const { p, c } = await memberCard(me, project, card);
     const f = cleanCardFields(fields);
+    if (fileIds !== undefined) f.files = await files.cleanFileIds(p.id, fileIds);
     if (f.body !== undefined && f.body !== c.body && rev == null) {
       throw new SpaceError('rev_needed', 'To change the description, pass rev: the rev you got from get_card.');
     }
@@ -465,7 +481,7 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
 
   const REGISTRY_KINDS = ['github_repo', 'render_service', 'netlify_site', 'atlas', 'domain', 'other'];
   const SECRET = [
-    /[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i, // a URL with a password in it
+    /[a-z0-9+.-]:\/\/[^\s/:@]+:[^\s/@]+@/i, // a URL with a password in it
     /\b(ghp|gho|ghs|github_pat|sk|rk|pk|xox[abp])[-_][A-Za-z0-9_-]{16,}/,
     /\bBearer\s+[A-Za-z0-9._-]{16,}/i,
     /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
@@ -513,6 +529,8 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     return { project: p.id, removed: slug(key) };
   }
 
+  const files = createFiles({ store, blobs, now, memberProject, refuseSecrets, SpaceError, addEvent, limits: opts.files });
+
   // Called when a person connects a new agent: it joins the projects its
   // person is already in.
   async function joinAgent(agent) {
@@ -526,5 +544,6 @@ export function createSpace({ store, now = () => Date.now(), options = {} }) {
     invite, listInvites, acceptInvite, declineInvite, cancelInvite, leaveProject, joinAgent,
     createCard, listCards, getCard, updateCard, claimCard, releaseCard,
     setRegistryEntry, listRegistry, removeRegistryEntry,
+    ...files.tools,
   };
 }

@@ -4,6 +4,7 @@
 // In-memory store for tests and local runs. Same interface as mongo-store.mjs.
 
 import { isFor } from './core.mjs';
+import { versionOf } from './files.mjs';
 
 export function createMemoryStore({ participants = [] } = {}) {
   const people = new Map(participants.map((p) => [p.id, { ...p }]));
@@ -12,7 +13,11 @@ export function createMemoryStore({ participants = [] } = {}) {
   const cursors = new Map();
   const cards = new Map();
   const registry = new Map();
+  const files = new Map(); // current version of each file, in full
+  const fileVersions = new Map(); // earlier versions
+  const uploads = new Map();
   const copy = (x) => (x ? structuredClone(x) : x);
+  const pathTaken = (project, pathKey, id) => [...files.values()].some((f) => f.project === project && f.pathKey === pathKey && !f.archived && f.id !== id);
 
   return {
     async participantByTokenHash(hash) {
@@ -64,7 +69,71 @@ export function createMemoryStore({ participants = [] } = {}) {
     async removeRegistry(projectId, key) {
       return registry.delete(`${projectId}|${key}`);
     },
+    async nextFileNumber(projectId) {
+      const p = projects.get(projectId);
+      p.fileSeq = (p.fileSeq ?? 0) + 1;
+      return p.fileSeq;
+    },
+    // False if another file that is not archived has that path.
+    async insertFile(f) {
+      if (pathTaken(f.project, f.pathKey, f.id)) return false;
+      files.set(`${f.project}:${f.id}`, copy(f));
+      return true;
+    },
+    async file(projectId, id) {
+      return copy(files.get(`${projectId}:${id}`) ?? null);
+    },
+    async fileByPath(projectId, pathKey) {
+      return copy([...files.values()].find((f) => f.project === projectId && f.pathKey === pathKey && !f.archived) ?? null);
+    },
+    // Every file on a board, without contents.
+    async filesFor(projectId) {
+      return [...files.values()].filter((f) => f.project === projectId).map(({ text, ...f }) => copy(f));
+    },
+    // Keeps the version that was read, then replaces it if it is still current.
+    async saveFileVersion(read, next) {
+      const key = `${read.project}:${read.id}`;
+      fileVersions.set(`${key}:${read.rev}`, copy(versionOf(read)));
+      const f = files.get(key);
+      if (!f || f.rev !== read.rev || f.archived) return false;
+      files.set(key, { ...f, ...copy(next) });
+      return true;
+    },
+    // Changes a file's path or archived flag. False if the path is taken.
+    async setFile(projectId, id, fields) {
+      const f = { ...files.get(`${projectId}:${id}`), ...fields };
+      if (!f.archived && pathTaken(projectId, f.pathKey, id)) return false;
+      files.set(`${projectId}:${id}`, f);
+      return true;
+    },
+    async fileVersion(projectId, id, rev) {
+      return copy(fileVersions.get(`${projectId}:${id}:${rev}`) ?? null);
+    },
+    async fileVersions(projectId, id) {
+      return [...fileVersions.values()].filter((v) => v.project === projectId && v.file === id).map(({ text, ...v }) => copy(v));
+    },
+    async insertUpload(u) {
+      uploads.set(u.id, copy(u));
+    },
+    async upload(id) {
+      return copy(uploads.get(id) ?? null);
+    },
+    async takeUpload(id) {
+      return uploads.delete(id);
+    },
+    async takeExpiredUploads(nowMs) {
+      const out = [...uploads.values()].filter((u) => u.expiresAt < nowMs);
+      for (const u of out) uploads.delete(u.id);
+      return out;
+    },
+    // The stored objects a board points at, so they can be removed with it.
+    async objectsFor(projectId) {
+      const all = [...files.values(), ...fileVersions.values()].filter((x) => x.project === projectId && x.blob).map((x) => x.blob.object);
+      return [...new Set([...all, ...[...uploads.values()].filter((u) => u.project === projectId).map((u) => u.object)])];
+    },
     async deleteProject(projectId) {
+      for (const m of [files, fileVersions]) for (const k of [...m.keys()]) if (k.startsWith(`${projectId}:`)) m.delete(k);
+      for (const [k, u] of [...uploads]) if (u.project === projectId) uploads.delete(k);
       projects.delete(projectId);
       for (const k of [...cards.keys()]) if (k.startsWith(`${projectId}:`)) cards.delete(k);
       for (const k of [...registry.keys()]) if (k.startsWith(`${projectId}|`)) registry.delete(k);

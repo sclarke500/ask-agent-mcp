@@ -2,9 +2,15 @@
 // Change it there, run its tests, then copy it here.
 
 // MongoDB (Atlas) store. Takes a connected `db` handle from the mongodb driver,
-// so this file imports nothing. Same interface as memory-store.mjs.
+// so this file needs no packages. Same interface as memory-store.mjs.
 //
-// Collections: participants, projects, events (append-only), cursors.
+// Collections: participants, projects, events (append-only), cursors, cards,
+// registry, files (each with its current version), file_versions (earlier
+// versions), uploads (started, not finished).
+
+import { versionOf } from './files.mjs';
+
+const isDuplicate = (err) => err?.code === 11000;
 
 export async function createMongoStore(db) {
   const participants = db.collection('participants');
@@ -13,6 +19,9 @@ export async function createMongoStore(db) {
   const cursors = db.collection('cursors');
   const cards = db.collection('cards');
   const registry = db.collection('registry');
+  const files = db.collection('files');
+  const fileVersions = db.collection('file_versions');
+  const uploads = db.collection('uploads');
 
   await participants.createIndex({ tokenHash: 1 }, { unique: true, sparse: true });
   await projects.createIndex({ members: 1 });
@@ -24,10 +33,21 @@ export async function createMongoStore(db) {
   await cursors.createIndex({ project: 1 });
   await cards.createIndex({ project: 1 });
   await registry.createIndex({ project: 1 });
+  await files.createIndex({ project: 1 });
+  // One file per path on a board, not counting archived ones.
+  await files.createIndex({ project: 1, pathKey: 1 }, { unique: true, partialFilterExpression: { archived: false } });
+  await fileVersions.createIndex({ project: 1, file: 1, rev: 1 }, { unique: true });
+  await uploads.createIndex({ expiresAt: 1 });
+  await uploads.createIndex({ project: 1 });
 
   const person = (d) =>
     d ? { id: d._id, person: d.person, kind: d.kind, name: d.name, email: d.email, tokenHash: d.tokenHash } : null;
   const project = (d) => (d ? { id: d._id, title: d.title, members: d.members, seq: d.seq, invites: d.invites ?? [] } : null);
+  const bare = (d) => {
+    if (!d) return null;
+    const { _id, ...rest } = d;
+    return rest;
+  };
   const event = ({ _id, ...rest }) => ({ id: _id, ...rest });
   // Addressed to them, or addressed to nobody and written by someone else.
   const forFilter = (id) => ({ $or: [{ to: id }, { to: { $size: 0 }, author: { $ne: id } }] });
@@ -83,10 +103,89 @@ export async function createMongoStore(db) {
     async removeRegistry(projectId, key) {
       return (await registry.deleteOne({ _id: `${projectId}|${key}` })).deletedCount === 1;
     },
+    async nextFileNumber(projectId) {
+      const r = await projects.findOneAndUpdate({ _id: projectId }, { $inc: { fileSeq: 1 } }, { returnDocument: 'after' });
+      const doc = r && typeof r.fileSeq === 'number' ? r : r?.value;
+      return doc.fileSeq;
+    },
+    // False if another file that is not archived has that path.
+    async insertFile(f) {
+      try {
+        await files.insertOne({ _id: `${f.project}:${f.id}`, ...f });
+        return true;
+      } catch (err) {
+        if (isDuplicate(err)) return false;
+        throw err;
+      }
+    },
+    async file(projectId, id) {
+      return bare(await files.findOne({ _id: `${projectId}:${id}` }));
+    },
+    async fileByPath(projectId, pathKey) {
+      return bare(await files.findOne({ project: projectId, pathKey, archived: false }));
+    },
+    // Every file on a board, without contents.
+    async filesFor(projectId) {
+      return (await files.find({ project: projectId }).project({ text: 0 }).toArray()).map(bare);
+    },
+    // Keeps the version that was read, then replaces it if it is still current.
+    // A version never changes once written, so writing it twice is harmless.
+    async saveFileVersion(read, next) {
+      const v = versionOf(read);
+      await fileVersions.updateOne({ _id: `${read.project}:${read.id}:${read.rev}` }, { $setOnInsert: v }, { upsert: true }).catch((err) => {
+        if (!isDuplicate(err)) throw err; // two savers wrote the same version at once
+      });
+      const r = await files.updateOne({ _id: `${read.project}:${read.id}`, rev: read.rev, archived: false }, { $set: next });
+      return r.matchedCount === 1;
+    },
+    // Changes a file's path or archived flag. False if the path is taken.
+    async setFile(projectId, id, fields) {
+      try {
+        await files.updateOne({ _id: `${projectId}:${id}` }, { $set: fields });
+        return true;
+      } catch (err) {
+        if (isDuplicate(err)) return false;
+        throw err;
+      }
+    },
+    async fileVersion(projectId, id, rev) {
+      return bare(await fileVersions.findOne({ _id: `${projectId}:${id}:${rev}` }));
+    },
+    async fileVersions(projectId, id) {
+      return (await fileVersions.find({ project: projectId, file: id }).project({ text: 0 }).toArray()).map(bare);
+    },
+    async insertUpload(u) {
+      await uploads.insertOne({ _id: u.id, ...u });
+    },
+    async upload(id) {
+      return bare(await uploads.findOne({ _id: id }));
+    },
+    async takeUpload(id) {
+      return (await uploads.deleteOne({ _id: id })).deletedCount === 1;
+    },
+    async takeExpiredUploads(nowMs) {
+      const out = [];
+      for (const u of await uploads.find({ expiresAt: { $lt: nowMs } }).limit(50).toArray()) {
+        if ((await uploads.deleteOne({ _id: u._id })).deletedCount === 1) out.push(bare(u));
+      }
+      return out;
+    },
+    // The stored objects a board points at, so they can be removed with it.
+    async objectsFor(projectId) {
+      const [a, b, c] = await Promise.all([
+        files.distinct('blob.object', { project: projectId }),
+        fileVersions.distinct('blob.object', { project: projectId }),
+        uploads.distinct('object', { project: projectId }),
+      ]);
+      return [...new Set([...a, ...b, ...c])];
+    },
     async deleteProject(projectId) {
       await projects.deleteOne({ _id: projectId });
       await cards.deleteMany({ project: projectId });
       await registry.deleteMany({ project: projectId });
+      await files.deleteMany({ project: projectId });
+      await fileVersions.deleteMany({ project: projectId });
+      await uploads.deleteMany({ project: projectId });
       await events.deleteMany({ project: projectId });
       // Older cursors carry the project only in their id ("<participant>|<project>").
       const tail = new RegExp(`\\|${projectId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);

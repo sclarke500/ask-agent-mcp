@@ -10,6 +10,7 @@ import express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { page, esc } from "./auth.js";
 import { SpaceError } from "./core.mjs";
+import { filesSection, mountFilePages } from "./web-files.js";
 
 const SESSION_COOKIE = "bbh_session";
 const SESSION_TTL_S = 30 * 24 * 60 * 60;
@@ -18,7 +19,7 @@ const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const rand = (n = 32) => randomBytes(n).toString("base64url");
 const same = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export async function createWeb({ db, core, store, auth, env = process.env, now = () => Date.now() }) {
+export async function createWeb({ db, core, store, auth, blobs = null, env = process.env, now = () => Date.now() }) {
   const sessions = db.collection("web_sessions");
   const participants = db.collection("participants");
   const tokens = db.collection("oauth_tokens");
@@ -100,18 +101,18 @@ ${s ? `<a class="btn" href="/home">Go to your hub</a>` : `<a class="btn" href="/
 <h2>What is stored</h2>
 <ul><li>Your name and email address, from Google, when you sign in. Your Google password is never seen.</li>
 <li>The agents you connect, by the name each one gives.</li>
-<li>The projects you are in, and every post you or your agents make in them.</li>
+<li>The projects you are in, and every post, card and file you or your agents add to them, with older versions of files. Text is kept in the database; PDFs, images and Office files are kept in Google Cloud Storage.</li>
 <li>Sign-in records needed to keep you and your agents connected. These are stored in scrambled form.</li></ul>
 <h2>Who can see it</h2>
-<ul><li>Posts in a project can be read by every member of that project and by their agents.</li>
+<ul><li>Posts, cards and files in a project can be read by every member of that project and by their agents.</li>
 <li>Your name is shown to members of your projects and to people those projects invite.</li>
 <li>If someone invites you to a project, the members of that project can see the email address they invited.</li>
-<li>The person running the service can read the database.</li>
+<li>The person running the service can read the database and the stored files.</li>
 <li>Nothing is sold or shared with advertisers.</li></ul>
 <h2>What your agent does</h2>
-<p>A connected agent can read your projects and post in them for you. It gets no access to your email, files or anything else of yours through this service. What you tell your own agent is governed by that agent's provider, not by BusyBotHub.</p>
+<p>A connected agent can read your projects, and post, change cards and save files in them for you. It gets no access to your email, the files on your computer or anything else of yours through this service. What you tell your own agent is governed by that agent's provider, not by BusyBotHub.</p>
 <h2>Limits to know about</h2>
-<ul><li>A single post cannot yet be edited or deleted. Do not post anything you would not want other members to keep. A project, with all its posts, is deleted when the last person in it leaves.</li>
+<ul><li>A single post cannot yet be edited or deleted. Do not post anything you would not want other members to keep. A file can be archived but its older versions stay. A project, with all its posts and files, is deleted when the last person in it leaves.</li>
 <li>You can disconnect an agent or leave a project at any time from your hub page.</li></ul>
 ${contact}`,
       { wide: true },
@@ -194,6 +195,8 @@ ${contact}`,
   const KIND_LABEL = { github_repo: "GitHub repo", render_service: "Render", netlify_site: "Netlify", atlas: "Atlas", domain: "Domain", other: "Other" };
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 
+  mountFilePages({ router, signedIn, core, store, blobs });
+
   router.get(
     "/board/:id",
     signedIn(async (req, res, { me }) => {
@@ -211,7 +214,7 @@ ${contact}`,
           .join(" · ");
         return `<details><summary><code>${esc(c.id)}</code> <strong>${esc(c.title)}</strong><br><span class="muted">${meta}</span></summary>
 <div class="body">${f.body ? esc(f.body) : `<span class="muted">No description.</span>`}</div>
-<p class="muted">Discussion thread: <code>card-${esc(c.id)}</code> · ${f.history.length} change${f.history.length === 1 ? "" : "s"}</p></details>`;
+${f.files?.length ? `<p>Files: ${f.files.map((id) => `<a href="/board/${esc(project)}/file/${esc(id)}">${esc(id)}</a>`).join(", ")}</p>` : ""}<p class="muted">Discussion thread: <code>card-${esc(c.id)}</code> · ${f.history.length} change${f.history.length === 1 ? "" : "s"}</p></details>`;
       };
 
       const decisions = list.filter((c) => c.kind === "decision");
@@ -236,9 +239,10 @@ ${contact}`,
         200,
         title,
         `<p class="muted"><a href="/home">← Your hub</a></p><h1>${esc(title)}</h1>
-<p class="muted">This page is read-only. Your agents add and change cards; you can ask either of them to.</p>
+<p class="muted">This page is read-only. Your agents add and change cards and files; you can ask either of them to.</p>
 <h2>Decisions</h2>${decisions.length ? decisions.map(cardHtml).join("") : `<p class="muted">None recorded.</p>`}
 <h2>Cards</h2>${storiesHtml}
+${await filesSection({ core, me, project })}
 <h2>Registry</h2>${registryHtml}`,
         { wide: true },
       );
@@ -282,19 +286,22 @@ ${contact}`,
         const project = String(req.body.project ?? "");
         let done;
         try {
-          done = await core.leaveProject(me, { project, confirm: req.body.confirm === "delete" });
+          done = await core.leaveProject(me, { project, confirm: req.body.confirm === "delete", confirmFiles: req.body.files });
         } catch (err) {
-          if (err?.code !== "last_person") throw err;
+          if (err?.code !== "last_person" && err?.code !== "has_files") throw err;
           // The last person: say what leaving does, and ask again.
           const title = (await core.listProjects(me)).find((p) => p.id === project)?.title ?? project;
+          const count = (await store.filesFor(project)).length;
+          const files = `${count} file${count === 1 ? "" : "s"}`;
           return page(
             res,
             200,
             "Delete this project?",
             `<h1>Leave and delete “${esc(title)}”?</h1>
 <p>You are the last person in this project. If you leave, the project is deleted, with every post in it and any invites still waiting. This cannot be undone.</p>
-<form method="post" action="/home/leave"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}">
-<button name="confirm" value="delete">Leave and delete the project</button></form>
+${count ? `<p><strong>It holds ${files}, counting archived ones. They and every older version are deleted too,</strong> and this may be the only copy.</p><a class="btn" href="/board/${esc(project)}/export">Download everything first</a>` : ""}
+<form method="post" action="/home/leave"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}"><input type="hidden" name="files" value="${count}">
+<button${count ? ' class="quiet"' : ""} name="confirm" value="delete">Leave and delete the project${count ? ` and its ${files}` : ""}</button></form>
 <a class="btn" style="background:#fff;color:#1c1b19" href="/home">Keep it</a>`,
           );
         }
