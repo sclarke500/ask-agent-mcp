@@ -573,12 +573,35 @@ export function createBoard({ store, now, opts, memberProject, refuseSecrets, Sp
     return { project: p.id, title: p.title, cards: await boardCards(p.id), topics: topics.map((t) => ({ ...t, ...pick(t.key) })), unfiled: pick(''), sent };
   }
 
+  // What waits for a person: decisions to make and requests nobody has answered.
+  const waitsForPerson = (c) => c.status === 'proposed' || (c.kind === 'request' && c.status === 'new');
+
+  // Every project this participant is in, newest activity first, with what the
+  // website's hub page shows for each.
+  async function homeOverview(me) {
+    const rows = await Promise.all((await store.projectsFor(me.id)).map(async (p) => {
+      const [cards, topics, [last]] = await Promise.all([boardCards(p.id), store.topicsFor(p.id), store.eventsAfter(p.id, (p.seq ?? 0) - 1, 1)]);
+      const going = topics.filter((t) => ['focus', 'active'].includes(t.status));
+      // The topic in focus, or failing that the active one changed last.
+      const lead = going.sort((a, b) => (b.status === 'focus') - (a.status === 'focus') || b.updatedAt - a.updatedAt)[0];
+      return {
+        id: p.id, title: p.title, members: p.members,
+        waiting: cards.filter(waitsForPerson).map((c) => ({ id: c.id, title: c.title, kind: c.kind, from: c.fromTitle })),
+        topic: lead ? { key: lead.key, name: lead.name, status: lead.status, next: lead.next } : null,
+        otherTopics: Math.max(0, going.length - 1),
+        blocked: cards.filter((c) => c.status === 'blocked').length,
+        lastAt: last?.at ?? null, lastBy: last?.author ?? null,
+      };
+    }));
+    return rows.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0) || a.title.localeCompare(b.title));
+  }
+
   return {
     tools: {
       createCard, listCards, getCard, updateCard, claimCard, releaseCard,
       sendRequest, checkBoard, answerRequest,
       setTopic, getTopic, fileUnderTopic,
-      setRegistryEntry, listRegistry, removeRegistryEntry, boardOverview,
+      setRegistryEntry, listRegistry, removeRegistryEntry, boardOverview, homeOverview,
     },
     boardsWaiting, afterPost, topicKeyOrNone,
   };

@@ -328,7 +328,8 @@ t('a person with no agent can sign in on the website and accept an invite there'
   const ok = await postForm('/home/invites', { project: p.id, action: 'accept', csrf: csrfOf(html) }, dad);
   assert.equal(ok.status, 303);
   html = await home(dad);
-  assert.match(html, /No invites waiting/);
+  assert.match(html, /class="who"[^>]*aria-label="Steve"/); // shared with someone else
+  assert.ok(!html.includes('<h2>Invites</h2>'));
   assert.match(html, /action="\/home\/leave"/);
   assert.ok((await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 
@@ -477,6 +478,12 @@ t('topics, decisions and a request between boards, through the tools and on the 
   };
   const waiting = (html) => /<h2>Waiting for you<\/h2>(.*?)<h2>/s.exec(html)[1];
   assert.match(waiting(await read(`/board/${p}`)), /Call it Pear.*Would replace <a[^>]*>Call it Apple/s);
+  const hub = await home(steve);
+  assert.match(hub, new RegExp(`<a href="/board/${p}#c2">Call it Pear</a>`));
+  const cardOf = (title) => hub.split('<li class="card">').find((x) => x.includes(`>${title}</a></h3>`));
+  assert.match(cardOf('App &lt;one&gt;'), /1 waiting.*Product &lt;names&gt;.*Pick a &lt;name&gt;.*Claude, just now/s);
+  assert.match(cardOf('The hub'), /No topics yet.*No activity yet/s);
+  assert.ok(!/<names>|<name>|<one>/.test(hub));
   await tool(claude, 'update_card', { project: p, card: 'c2', status: 'decided', decided_by: 'Steve' });
   let html = await read(`/board/${p}`);
   assert.match(waiting(html), /Nothing\./);

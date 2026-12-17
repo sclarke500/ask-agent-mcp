@@ -809,4 +809,24 @@ for (const backend of backends) {
     assert.deepEqual((await space.checkBoard(claude, { project: p })).sent, []);
   });
 
+  t('the hub overview shows what waits for a person and where each project stands', async () => {
+    const { space, p, b, card } = await boardSetup();
+    const look = async (me = steve) => Object.fromEntries((await space.homeOverview(me)).map((x) => [x.id, x]));
+    assert.deepEqual([(await look())[b].topic, (await look())[b].lastAt, (await look())[b].waiting], [null, null, []]);
+    await card('To decide', { kind: 'decision' });
+    await card('Old', { kind: 'decision', status: 'decided' });
+    await card('Stuck', { status: 'blocked' });
+    await space.setTopic(claude, { project: p, topic: 'a', name: 'A', next: 'later' });
+    await space.setTopic(claude, { project: p, topic: 'b', name: 'B', status: 'focus', next: 'now' });
+    await space.setTopic(claude, { project: p, topic: 'c', name: 'C', status: 'paused' });
+    await space.sendRequest(claude, { from_board: p, to_board: b, title: 'Please', body: 'x' });
+    const o = await look();
+    assert.deepEqual(o[p].waiting.map((c) => c.title), ['To decide']);
+    assert.deepEqual([o[p].topic.name, o[p].topic.next, o[p].otherTopics, o[p].blocked, o[p].lastBy], ['B', 'now', 1, 1, claude.id]);
+    assert.deepEqual(o[b].waiting.map((c) => [c.title, c.from]), [['Please', 'Apps']]);
+    await space.updateCard(claude, { project: p, card: 'c1', status: 'decided' });
+    assert.deepEqual((await look())[p].waiting, []);
+    assert.deepEqual(await space.homeOverview(outsider), []);
+  });
+
 }

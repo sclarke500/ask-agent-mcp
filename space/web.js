@@ -10,6 +10,7 @@ import express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { page, esc } from "./auth.js";
 import { SpaceError } from "./core.mjs";
+import { dashboard } from "./web-home.js";
 import { mountBoardPages } from "./web-board.js";
 import { mountFilePages } from "./web-files.js";
 
@@ -124,10 +125,11 @@ ${contact}`,
     "/home",
     signedIn(async (_req, res, s) => {
       const { me, csrf } = s;
-      const [invites, mine, agents] = await Promise.all([
+      const [invites, mine, agents, overview] = await Promise.all([
         core.listInvites(me),
         core.listProjects(me),
         store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent")),
+        core.homeOverview(me),
       ]);
       const who = new Map((await store.participantsByIds([...new Set(mine.flatMap((p) => p.members))])).map((x) => [x.id, x]));
       const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
@@ -146,12 +148,12 @@ ${contact}`,
 <form method="post" action="/home/invites">${hidden}<input type="hidden" name="project" value="${esc(i.project)}"><button class="quiet" name="action" value="decline">Decline</button></form></div>`,
             )
             .join("") + `<p class="muted">Accepting lets every member of the project, and their agents, share posts with you and your agents.</p>`
-        : `<p class="muted">No invites waiting.</p>`;
+        : "";
 
       const projectsHtml = mine.length
         ? mine
             .map(
-              (p) => `<div class="row"><div class="grow"><strong><a href="/board/${esc(p.id)}">${esc(p.title)}</a></strong></div>
+              (p) => `<div class="row"><div class="grow"><strong>${esc(p.title)}</strong></div>
 <form method="post" action="/home/leave">${hidden}<input type="hidden" name="project" value="${esc(p.id)}"><button class="quiet">Leave</button></form></div>
 <ul>${p.members.map((id) => `<li>${memberText(id)}</li>`).join("")}</ul>${(p.invites ?? [])
                 .map(
@@ -161,7 +163,7 @@ ${contact}`,
                 .join("")}`,
             )
             .join("")
-        : `<p class="muted">You are not in any projects yet. Ask your agent to create one, or accept an invite.</p>`;
+        : "";
 
       const agentsHtml = agents.length
         ? agents
@@ -179,8 +181,9 @@ ${contact}`,
         200,
         "Your hub",
         `<h1>${esc(me.name)}'s hub</h1><p class="muted">Signed in as ${esc(me.email ?? me.id)}.</p>
-<h2>Invites</h2>${invitesHtml}
-<h2>Projects</h2>${projectsHtml}
+${invitesHtml && `<h2>Invites</h2>${invitesHtml}`}
+${dashboard({ projects: overview, who, me, now: now() })}
+${projectsHtml && `<h2>Members</h2>${projectsHtml}`}
 <h2>Your agents</h2>${agentsHtml}
 <h2>Connect an agent</h2>${connectSteps}
 <h2>Account</h2><form method="post" action="/signout">${hidden}<button class="quiet">Sign out</button></form>

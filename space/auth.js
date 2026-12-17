@@ -57,7 +57,14 @@ ul{padding-left:1.1rem;margin:.5rem 0}li{margin:.35rem 0}code{background:#f1efea
 .row button,.row a.btn{width:auto;margin:0;padding:.4rem .8rem;font-size:.9rem}.row input{width:auto;margin:0;padding:.4rem;font-size:.9rem}
 a{color:#1c1b19}.brand a{color:inherit;text-decoration:none}
 h3{font-size:.95rem;margin:1.25rem 0 .25rem}details{border:1px solid #e6e4df;border-radius:8px;padding:.6rem .8rem;margin:.4rem 0}
-summary{cursor:pointer}.fold{background:#faf9f7}.fold details{background:#fff}.topic{margin:.75rem 0}
+summary{cursor:pointer}.fold{background:#faf9f7}.fold details{background:#fff}.topic{margin:.75rem 0}.body{scroll-margin-top:6rem}
+ul.waiting{list-style:none;padding:0}ul.waiting li{padding:.5rem 0;margin:0;border-bottom:1px solid #e6e4df}
+ul.cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.75rem}
+.card{position:relative;display:flex;flex-direction:column;margin:0;padding:.9rem 1rem;border:1px solid #d5d2ca;border-radius:10px}.card:hover{border-color:#1c1b19}
+.card h3{margin:0;font-size:1.05rem}.card p{margin:.4rem 0 0}.card h3 a{text-decoration:none}.card h3 a::after{content:"";position:absolute;inset:0;border-radius:10px}
+.next{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.card .foot{margin-top:auto;padding-top:.75rem;display:flex;justify-content:space-between;align-items:end;gap:.5rem}
+.who{display:inline-block;width:1.8rem;height:1.8rem;line-height:1.8rem;border-radius:50%;background:#e6e4df;color:#1c1b19;text-align:center;font-size:.75rem;font-weight:600;margin-left:.2rem}
+@media(max-width:36rem){main.wide{margin:0;padding:1.25rem;border-radius:0;box-shadow:none}ul.cards{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:.5rem -1.25rem;padding:0 1.25rem .5rem;scroll-padding:1.25rem}.card{flex:0 0 82%;box-sizing:border-box;scroll-snap-align:start}}
 .tag{font-size:.75rem;padding:.1rem .45rem;border-radius:99px;border:1px solid #d5d2ca;color:#55534e;white-space:nowrap}.tag.strong{background:#1c1b19;border-color:#1c1b19;color:#fff}
 .body{white-space:pre-wrap;margin:.75rem 0;font-size:.95rem}
 table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;vertical-align:top;padding:.4rem .5rem;border-bottom:1px solid #e6e4df}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}

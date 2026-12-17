@@ -44,8 +44,8 @@ export function mountBoardPages({ router, signedIn, core, store }) {
         c.about && `About ${esc(c.about)}`,
         c.files?.length && `Files: ${c.files.map((f) => `<a href="${url}/file/${esc(f)}">${esc(f)}</a>`).join(", ")}`,
       ].filter(Boolean).map((l) => `<p>${l}</p>`).join("");
-      return `<details id="${esc(c.id)}"><summary><strong>${esc(c.title)}</strong> ${badge(label, ["blocked", "proposed", "new"].includes(c.status))}<br><span class="muted">${meta}</span></summary>
-<div class="body">${c.body ? esc(c.body) : `<span class="muted">No description.</span>`}</div>${links}
+      return `<details><summary><strong>${esc(c.title)}</strong> ${badge(label, ["blocked", "proposed", "new"].includes(c.status))}<br><span class="muted">${meta}</span></summary>
+<div class="body" id="${esc(c.id)}">${c.body ? esc(c.body) : `<span class="muted">No description.</span>`}</div>${links}
 <p class="muted"><code>${esc(c.id)}</code> · discussion thread <code>card-${esc(c.id)}</code> · ${plural(c.history.length, "change")}</p></details>`;
     };
     const list = (cards, none) => (cards.length ? cards.map(card).join("") : `<p class="muted">${none}</p>`);
