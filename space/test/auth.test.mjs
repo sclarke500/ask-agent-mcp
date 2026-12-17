@@ -295,6 +295,7 @@ async function webSignIn(googleCode) {
   return session;
 }
 const home = async (session) => (await get('/home', session)).text();
+const settings = async (session) => (await get('/settings', session)).text();
 const csrfOf = (html) => /name="csrf" value="([^"]+)"/.exec(html)[1];
 
 t('the home and privacy pages are public; the hub page needs a sign-in', async () => {
@@ -315,7 +316,10 @@ t('a person with no agent can sign in on the website and accept an invite there'
 
   const dad = await webSignIn('code-dad');
   let html = await home(dad);
-  assert.match(html, /Dad's hub/);
+  assert.match(html, /<header class="top">[\s\S]*class="name">Dad</);
+  assert.match(html, /href="\/settings"/);
+  assert.ok(!html.includes('dad@example.com'), 'account details are on the settings page');
+  assert.match(await settings(dad), /Signed in as dad@example\.com/);
   assert.match(html, /Garden &lt;plans&gt;/);
   assert.ok(!html.includes('<plans>'), 'titles are escaped');
   assert.match(html, /value="accept"/);
@@ -330,7 +334,8 @@ t('a person with no agent can sign in on the website and accept an invite there'
   html = await home(dad);
   assert.match(html, /class="who"[^>]*aria-label="Steve"/); // shared with someone else
   assert.ok(!html.includes('<h2>Invites</h2>'));
-  assert.match(html, /action="\/home\/leave"/);
+  assert.ok(!html.includes('action="/home/leave"'));
+  assert.match(await settings(dad), /action="\/home\/leave"/);
   assert.ok((await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 
   // Leaving takes him out again.
@@ -347,7 +352,7 @@ t('members see who is invited and can cancel; the last person leaving must confi
   assert.deepEqual((await tool(agent, 'list_projects')).projects.find((x) => x.id === p.id).invited_waiting, ['dad@example.com', 'aunt@example.com']);
 
   const steve = await webSignIn('code-steve');
-  let html = await home(steve);
+  let html = await settings(steve);
   assert.match(html, /Invited, waiting for an answer: aunt@example\.com/);
   const csrf = csrfOf(html);
 
@@ -357,7 +362,7 @@ t('members see who is invited and can cancel; the last person leaving must confi
   assert.equal(outside.status, 400);
 
   assert.equal((await postForm('/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf }, steve)).status, 303);
-  html = await home(steve);
+  html = await settings(steve);
   assert.ok(!html.includes('aunt@example.com'));
   assert.match(html, /waiting for an answer: dad@example\.com/);
 
@@ -378,8 +383,9 @@ t('members see who is invited and can cancel; the last person leaving must confi
 t('a person can rename and disconnect their own agents, and nobody else\'s', async () => {
   const chatgpt = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
   const steve = await webSignIn('code-steve');
-  let html = await home(steve);
+  let html = await settings(steve);
   assert.match(html, /steve-chatgpt/);
+  assert.ok(!(await home(steve)).includes('steve-chatgpt'), 'agents are on the settings page');
 
   await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'rename', name: '  Grok   Bot ', csrf: csrfOf(html) }, steve);
   assert.equal((await tool(chatgpt, 'whoami')).name, 'Grok Bot');
@@ -400,7 +406,7 @@ t('a person can rename and disconnect their own agents, and nobody else\'s', asy
   await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: csrfOf(html) }, steve);
   assert.deepEqual(await tool(again, 'whoami'), { http: 401 });
   assert.ok((await tool(claude, 'list_projects')).projects.every((p) => !p.members.some((m) => m.id === 'steve-chatgpt')));
-  assert.ok(!(await home(steve)).includes('steve-chatgpt'));
+  assert.ok(!(await settings(steve)).includes('steve-chatgpt'));
 
   // Connecting it again brings it back into the person's projects.
   const back = (await connect('ChatGPT', 'code-steve')).tokens.access_token;

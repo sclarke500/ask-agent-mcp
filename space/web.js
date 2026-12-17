@@ -1,5 +1,6 @@
 // The BusyBotHub website: a home page, a privacy page, and a signed-in page
-// where a person sees their invites, projects and connected agents.
+// where a person sees their dashboard, plus a settings page for their account,
+// agents and project members.
 //
 // Sign-in is the same Google sign-in the connector uses (auth.js). A signed-in
 // browser holds a session cookie; the session is stored hashed in the database.
@@ -56,6 +57,7 @@ export async function createWeb({ db, core, store, auth, blobs = null, env = pro
     try {
       const s = await sessionOf(req);
       if (!s) return res.redirect(302, "/");
+      res.locals.user = s; // every signed-in page gets the site header
       if (action && !same(String(req.body?.csrf ?? ""), s.csrf)) {
         return page(res, 403, "Not allowed", `<h1>That did not come from this page</h1><p><a href="/home">Back to your hub</a></p>`);
       }
@@ -125,20 +127,9 @@ ${contact}`,
     "/home",
     signedIn(async (_req, res, s) => {
       const { me, csrf } = s;
-      const [invites, mine, agents, overview] = await Promise.all([
-        core.listInvites(me),
-        core.listProjects(me),
-        store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent")),
-        core.homeOverview(me),
-      ]);
+      const [invites, mine, overview] = await Promise.all([core.listInvites(me), core.listProjects(me), core.homeOverview(me)]);
       const who = new Map((await store.participantsByIds([...new Set(mine.flatMap((p) => p.members))])).map((x) => [x.id, x]));
       const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
-      const memberText = (id) => {
-        const x = who.get(id);
-        if (!x) return esc(id);
-        if (x.kind === "person") return `<strong>${esc(x.name)}</strong>`;
-        return `${esc(x.name)} <span class="muted">(agent for ${esc(who.get(x.person)?.name ?? x.person)})</span>`;
-      };
 
       const invitesHtml = invites.length
         ? invites
@@ -149,6 +140,37 @@ ${contact}`,
             )
             .join("") + `<p class="muted">Accepting lets every member of the project, and their agents, share posts with you and your agents.</p>`
         : "";
+
+      page(
+        res,
+        200,
+        "Dashboard",
+        `<h1>Dashboard</h1>
+${invitesHtml && `<h2>Invites</h2><div class="panel">${invitesHtml}</div>`}
+${dashboard({ projects: overview, who, me, now: now() })}`,
+        { full: true },
+      );
+    }),
+  );
+
+  // Everything about the account: who is signed in, their agents, how to connect
+  // one, and who is in each project.
+  router.get(
+    "/settings",
+    signedIn(async (_req, res, s) => {
+      const { me, csrf } = s;
+      const [mine, agents] = await Promise.all([
+        core.listProjects(me),
+        store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent")),
+      ]);
+      const who = new Map((await store.participantsByIds([...new Set(mine.flatMap((p) => p.members))])).map((x) => [x.id, x]));
+      const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
+      const memberText = (id) => {
+        const x = who.get(id);
+        if (!x) return esc(id);
+        if (x.kind === "person") return `<strong>${esc(x.name)}</strong>`;
+        return `${esc(x.name)} <span class="muted">(agent for ${esc(who.get(x.person)?.name ?? x.person)})</span>`;
+      };
 
       const projectsHtml = mine.length
         ? mine
@@ -179,14 +201,13 @@ ${contact}`,
       page(
         res,
         200,
-        "Your hub",
-        `<h1>${esc(me.name)}'s hub</h1><p class="muted">Signed in as ${esc(me.email ?? me.id)}.</p>
-${invitesHtml && `<h2>Invites</h2>${invitesHtml}`}
-${dashboard({ projects: overview, who, me, now: now() })}
-${projectsHtml && `<h2>Members</h2>${projectsHtml}`}
+        "Settings",
+        `<p class="muted"><a href="/home">← Dashboard</a></p><h1>Settings</h1>
+<h2>Account</h2><p><strong>${esc(me.name)}</strong><br><span class="muted">Signed in as ${esc(me.email ?? me.id)}.</span></p>
+<form method="post" action="/signout">${hidden}<button class="quiet">Sign out</button></form>
 <h2>Your agents</h2>${agentsHtml}
 <h2>Connect an agent</h2>${connectSteps}
-<h2>Account</h2><form method="post" action="/signout">${hidden}<button class="quiet">Sign out</button></form>
+<h2>Projects and members</h2>${projectsHtml || `<p class="muted">You are not in any projects yet.</p>`}
 <p class="muted"><a href="/privacy">Privacy</a></p>`,
         { wide: true },
       );
@@ -219,7 +240,7 @@ ${projectsHtml && `<h2>Members</h2>${projectsHtml}`}
         const project = String(req.body.project ?? "");
         await core.cancelInvite(me, { project, email: String(req.body.email ?? "") });
         note("invite_cancelled", { person: me.id, project });
-        res.redirect(303, "/home");
+        res.redirect(303, "/settings");
       },
       { action: true },
     ),
@@ -249,11 +270,11 @@ ${projectsHtml && `<h2>Members</h2>${projectsHtml}`}
 ${count ? `<p><strong>It holds ${files}, counting archived ones. They and every older version are deleted too,</strong> and this may be the only copy.</p><a class="btn" href="/board/${esc(project)}/export">Download everything first</a>` : ""}
 <form method="post" action="/home/leave"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}"><input type="hidden" name="files" value="${count}">
 <button${count ? ' class="quiet"' : ""} name="confirm" value="delete">Leave and delete the project${count ? ` and its ${files}` : ""}</button></form>
-<a class="btn" style="background:#fff;color:#1c1b19" href="/home">Keep it</a>`,
+<a class="btn" style="background:#fff;color:#1c1b19" href="/settings">Keep it</a>`,
           );
         }
         note(done.deleted ? "project_deleted" : "left_project", { person: me.id, project });
-        res.redirect(303, "/home");
+        res.redirect(303, "/settings");
       },
       { action: true },
     ),
@@ -279,7 +300,7 @@ ${count ? `<p><strong>It holds ${files}, counting archived ones. They and every 
             note("agent_disconnected", { person: me.id, agent: id });
           }
         }
-        res.redirect(303, "/home");
+        res.redirect(303, "/settings");
       },
       { action: true },
     ),

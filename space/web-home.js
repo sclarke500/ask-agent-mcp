@@ -22,7 +22,7 @@ export function dashboard({ projects, who, me, now }) {
 <span class="muted">${esc(c.project.title)} · ${c.kind === "request" ? `request from ${esc(c.from)}` : "decision"}</span></li>`;
   const rest = items.slice(MAX_WAITING);
   const waiting = items.length
-    ? `<ul class="waiting">${items.slice(0, MAX_WAITING).map(item).join("")}</ul>${rest.length ? `<details class="fold"><summary>${rest.length} more</summary><ul class="waiting">${rest.map(item).join("")}</ul></details>` : ""}`
+    ? `<div class="panel"><ul class="waiting">${items.slice(0, MAX_WAITING).map(item).join("")}</ul></div>${rest.length ? `<details class="fold"><summary>${rest.length} more</summary><ul class="waiting">${rest.map(item).join("")}</ul></details>` : ""}`
     : `<p class="muted">Nothing. Decisions to make and new requests show here.</p>`;
 
   const card = (p) => {
@@ -40,6 +40,6 @@ ${t ? `<p><span class="muted">${t.status === "focus" ? "Focus" : "Active"}:</spa
   };
   const cards = projects.length
     ? `<ul class="cards">${projects.map(card).join("")}</ul>`
-    : `<p class="muted">You are not in any projects yet. Ask your agent to create one, or accept an invite.</p>`;
+    : `<p class="muted">You are not in any projects yet. Ask your agent to create one, or accept an invite. To connect an agent, go to <a href="/settings">Settings</a>.</p>`;
   return `<h2>Waiting for you${items.length ? ` (${items.length})` : ""}</h2>${waiting}<h2>Projects</h2>${cards}`;
 }

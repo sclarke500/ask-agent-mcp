@@ -98,7 +98,7 @@ ${t.next ? `<br>Next: ${esc(t.next)}` : ""}<br><span class="muted">${plural(open
         res,
         200,
         o.title,
-        `<p class="muted"><a href="/home">← Your hub</a></p><h1>${esc(o.title)}</h1>
+        `<p class="muted"><a href="/home">← Dashboard</a></p><h1>${esc(o.title)}</h1>
 <h2>Waiting for you</h2>${list(cards.filter(waitsForYou), "Nothing. Proposed decisions and new requests show here.")}
 <h2>In progress</h2>${list(going, "Nothing is in progress.")}
 <h2>Topics</h2>${topicsHtml}

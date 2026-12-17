@@ -32,7 +32,17 @@ export const esc = (s) =>
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 
-export function page(res, status, title, body, { wide = false, imagesFrom = null } = {}) {
+// user: the signed-in session ({ me, csrf }), taken from res.locals.user unless given. With it the page gets the site header:
+// the name on the left, and on the right who is signed in, Settings and Sign out.
+// full: a page-wide layout with no white sheet, for the dashboard's tiles.
+export function page(res, status, title, body, { wide = false, full = false, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
+  const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
+  const header = user
+    ? `<header class="top"><div class="in"><a class="logo" href="/home">BusyBotHub</a><nav aria-label="Account">
+<a class="me" href="/settings" aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></a>
+<a href="/settings">Settings</a>
+<form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button class="link">Sign out</button></form></nav></div></header>`
+    : "";
   res
     .status(status)
     .set({
@@ -73,7 +83,14 @@ pre{background:#f6f5f2;border:1px solid #e6e4df;border-radius:8px;padding:.75rem
 blockquote{margin:.75rem 0;padding-left:.9rem;border-left:3px solid #e6e4df;color:#55534e}.doc hr{border:0;border-top:1px solid #e6e4df}
 .diff ins{background:#e3f4e1;text-decoration:none}.diff del{background:#fbe4e1;text-decoration:none}
 .brand{font-weight:600;letter-spacing:.02em;color:#6b6a66;font-size:.85rem;margin:0 0 1rem}
-</style></head><body><main${wide ? ' class="wide"' : ""}><p class="brand"><a href="/">BusyBotHub</a></p>${body}</main></body></html>`);
+header.top{background:#fff;border-bottom:1px solid #e6e4df}header.top .in{max-width:64rem;margin:0 auto;padding:.6rem 1.25rem;display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.logo{font-weight:700;letter-spacing:.02em;text-decoration:none}header.top nav{display:flex;align-items:center;gap:1rem;font-size:.9rem}header.top form{margin:0}
+.me{display:flex;align-items:center;gap:.4rem;text-decoration:none}.me .who{margin:0}button.link{display:inline;width:auto;margin:0;padding:0;border:0;background:none;color:#1c1b19;font-size:.9rem;text-decoration:underline}
+header.top+main{margin-top:2rem}main.full{max-width:64rem;margin:1.5rem auto;padding:0 1.25rem;background:none;box-shadow:none;border-radius:0}
+main.full h1{font-size:1.4rem}main.full .card{background:#fff}main.full .panel{background:#fff;border:1px solid #e6e4df;border-radius:10px;padding:.25rem 1rem}main.full ul.waiting li:last-child{border-bottom:0}
+main.full h2{border-top:0;padding-top:0;margin:1.75rem 0 .6rem}
+@media(max-width:36rem){header.top .name,header.top nav>a:not(.me){display:none}header.top+main.wide{margin-top:0}}
+</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : `<p class="brand"><a href="/">BusyBotHub</a></p>`}${body}</main></body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {
