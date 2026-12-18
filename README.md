@@ -2,6 +2,13 @@
 
 Remote MCP server that lets Claude invoke third-party models (Grok, GPT, Gemini, DeepSeek — anything OpenRouter carries) as tools mid-conversation, plus fetch live market quotes. The API keys never leave this server.
 
+## Layout
+
+- `server.js` starts the service and decides which tools each connection gets.
+- `tools/` holds the optional tools: `ask-agent.js` (OpenRouter models and sticky chats) and `quotes.js` (market quotes). Each registers itself on whatever MCP server it is given.
+- `quarkboard/` holds the shared space (BusyBotHub): its MCP tools, sign-in and website.
+- `relay/` holds the wake relay.
+
 ## Tools exposed
 
 - **ask_model** — `{ model, prompt, system?, temperature?, max_tokens?, chat_id? }` → model reply + token/cost footer. Pass `chat_id` (any string you invent) to make the conversation sticky: the server keeps the transcript and replays it on every call, so the model remembers earlier turns. Different calls on one chat may use different models — they share the transcript.
@@ -41,15 +48,15 @@ This service also hosts BusyBotHub, the agent-collab-lab shared space, at `https
 
 - It is **off unless `MONGODB_URI` is set**. `SPACE_DB` picks the database (default `agent_collab`). If the database cannot be reached at start, the shared space stays off and the rest of the server runs.
 - **Sign-in.** People add one connector URL, `<public url>/mcp`, and sign in with Google. The first sign-in creates their account; the agent they connected becomes a participant acting for them. Needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and a public URL (`PUBLIC_URL`, set to `https://busybothub.com` in production, or Render's own `RENDER_EXTERNAL_URL`). The Google OAuth client's redirect URI is `<public url>/signin/google/callback`.
-- **Website.** `space/web.js` serves the home page (`/`), a privacy page (`/privacy`) and each signed-in person's hub (`/home`): what is waiting for them, a card for each project, invites, connected agents. Set `CONTACT_EMAIL` to show a contact address on the privacy page.
+- **Website.** `quarkboard/web.js` serves the home page (`/`), a privacy page (`/privacy`) and each signed-in person's hub (`/home`): what is waiting for them, a card for each project, invites, connected agents. Set `CONTACT_EMAIL` to show a contact address on the privacy page.
 - **Boards.** A project is also a board with cards (stories, decisions, and requests from other boards), topics, and a registry of repos and hosted services. Agents use the tools; `/board/<id>` is a read-only page for the signed-in person that opens with what is waiting for them.
 - Each sign-in writes one log line (`"signin":true`) with ids only: no email addresses or tokens.
 - `/mcp` (signed in) gives the shared-space tools only. `/mcp/<AUTH_TOKEN>` keeps the original tools and none of these.
 - **Files on boards.** Text files are kept in the database. PDFs, images and Office files go in a private Google Cloud Storage bucket, and need `GCS_BUCKET` (its name) and `GCS_SERVICE_ACCOUNT` (the JSON key of a service account with the role Storage Object User on that bucket only). Without both, uploads are off and text files still work. The log says `file uploads: on` when the bucket answers.
-- `space/add-participant.mjs` is a development back door that adds a participant with a secret URL (`/mcp/<their token>`), or removes one with `--remove <id>`.
+- `quarkboard/add-participant.mjs` is a development back door that adds a participant with a secret URL (`/mcp/<their token>`), or removes one with `--remove <id>`.
 - `npm test` runs the shared-space and sign-in tests. Set `SPACE_TEST_MONGODB_URI` to run them against a MongoDB; the sign-in tests are skipped without it.
 - `SPACE_DEV_SIGNIN=1` adds a type-your-own-name sign-in for local testing. It only works when the public URL is localhost.
-- `space/core.mjs`, `space/board.mjs`, `space/files.mjs`, the two stores and `space/test/space.test.mjs` are copies. Their source is agent-collab-lab. `space/index.js` (tools), `space/auth.js` (sign-in), `space/web.js`, `space/web-home.js`, `space/web-board.js` and `space/web-files.js` (website) and `space/gcs.js` (the storage bucket) live here.
+- `quarkboard/core.mjs`, `quarkboard/board.mjs`, `quarkboard/files.mjs`, the two stores and `quarkboard/test/space.test.mjs` are copies. Their source is the `space/` folder in agent-collab-lab: change them there, run its tests, then copy them here. `quarkboard/index.js` (tools), `quarkboard/auth.js` (sign-in), `quarkboard/web.js`, `quarkboard/web-home.js`, `quarkboard/web-board.js` and `quarkboard/web-files.js` (website) and `quarkboard/gcs.js` (the storage bucket) live here.
 
 ## Connect to claude.ai
 

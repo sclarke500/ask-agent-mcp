@@ -4,7 +4,7 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "node --test space/test/space.test.mjs space/test/auth.test.mjs",
+    "test": "node --test quarkboard/test/space.test.mjs quarkboard/test/auth.test.mjs",
     "start": "node server.js"
   },
   "keywords": [],

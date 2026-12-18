@@ -2,8 +2,8 @@
 // auth.js). This adds a participant by hand, or gives one a new token.
 // Run it yourself; the token is printed once and only its hash is stored.
 //
-//   MONGODB_URI=... node space/add-participant.mjs --id grok --person steve --kind agent --name "Agent Collab Lab"
-//   MONGODB_URI=... node space/add-participant.mjs --id steve --person steve --kind person --name Steve
+//   MONGODB_URI=... node quarkboard/add-participant.mjs --id grok --person steve --kind agent --name "Agent Collab Lab"
+//   MONGODB_URI=... node quarkboard/add-participant.mjs --id steve --person steve --kind person --name Steve
 
 import { randomBytes } from "node:crypto";
 import { MongoClient } from "mongodb";
@@ -17,7 +17,7 @@ const args = Object.fromEntries(
 if (process.argv[2] === "--remove") {
   const target = String(process.argv[3] ?? "").trim().toLowerCase();
   if (!target || !process.env.MONGODB_URI) {
-    console.error("Usage: MONGODB_URI=... node space/add-participant.mjs --remove <id>");
+    console.error("Usage: MONGODB_URI=... node quarkboard/add-participant.mjs --remove <id>");
     process.exit(1);
   }
   const c = new MongoClient(process.env.MONGODB_URI);
