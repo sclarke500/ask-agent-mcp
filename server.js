@@ -44,7 +44,8 @@ app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
 // The company home page at "/".
 const publicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
-const site = createSite({ publicUrl });
+let web = null; // set once the website is built, below
+const site = createSite({ publicUrl, userOf: (req) => web?.sessionOf(req) ?? null });
 site.mount(app);
 
 // Shared space (Atlas-backed tools). Null unless MONGODB_URI is set.
@@ -62,7 +63,8 @@ async function buildSpaceServer(participant) {
 if (auth) {
   auth.mount(app);
   // The website: home page, privacy page, and each person's own hub page.
-  (await createWeb({ db: space.db, core: space.core, store: space.store, auth, blobs: space.blobs, tools: toolSwitches })).mount(app);
+  web = await createWeb({ db: space.db, core: space.core, store: space.store, auth, blobs: space.blobs, tools: toolSwitches });
+  web.mount(app);
 }
 
 async function serve(req, res, server) {

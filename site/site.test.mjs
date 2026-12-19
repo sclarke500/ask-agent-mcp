@@ -12,19 +12,23 @@ let server;
 before(async () => {
   const app = express();
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
-  createSite({ publicUrl: 'https://site.test' }).mount(app);
+  // A stand-in for the website's sessions: one cookie counts as signed in, one breaks the lookup.
+  const userOf = async (req) => {
+    if (req.headers.cookie === 's=broken') throw new Error('database away');
+    return req.headers.cookie === 's=ok' ? { me: { name: 'Ada <b>' }, csrf: 'tok123' } : null;
+  };
+  createSite({ publicUrl: 'https://site.test', userOf }).mount(app);
   // Stand-ins for what the rest of the service serves.
   app.get('/quarkboard', (_req, res) => res.send('quarkboard front'));
-  app.get('/quarkboard/home', (_req, res) => res.send('dashboard'));
   app.get('/account', (_req, res) => res.send('account'));
   await new Promise((r) => (server = app.listen(PORT, r)));
 });
 after(() => new Promise((r) => server.close(r)));
 
 // fetch will not send a Host header of our choosing, so use http directly.
-const ask = (host, path, method = 'GET') =>
+const ask = (host, path, method = 'GET', cookie = '') =>
   new Promise((resolve, reject) => {
-    const req = http.request({ port: PORT, host: '127.0.0.1', path, method, headers: { host } }, (res) => {
+    const req = http.request({ port: PORT, host: '127.0.0.1', path, method, headers: { host, ...(cookie ? { cookie } : {}) } }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -33,13 +37,27 @@ const ask = (host, path, method = 'GET') =>
     req.end();
   });
 
-test('the front page is the company page, with links to Quarkboard and the account, and no scripts', async () => {
+test('signed in, the front page shows the name, the account and sign out', async () => {
+  const r = await ask('site.test', '/', 'GET', 's=ok');
+  const html = r.body.toString();
+  assert.match(html, /<a href="\/account">Ada &lt;b&gt;<\/a><a href="\/account">Account<\/a><form method="post" action="\/signout"><input type="hidden" name="csrf" value="tok123">/);
+  assert.ok(!html.includes('/signin/web'));
+  assert.equal(r.headers['cache-control'], 'no-store');
+  assert.match(r.headers['content-security-policy'], /form-action 'self'/);
+  // A failed lookup shows the signed-out page.
+  const broken = await ask('site.test', '/', 'GET', 's=broken');
+  assert.equal(broken.status, 200);
+  assert.match(broken.body.toString(), /class="signin"/);
+});
+
+test('the front page is the company page, with sign in and a link to Quarkboard, and no scripts', async () => {
   const r = await ask('site.test', '/');
   assert.equal(r.status, 200);
   const html = r.body.toString();
   assert.match(html, /<title>Quantum Levers<\/title>/);
   assert.match(html, /class="tile" href="\/quarkboard"/);
-  assert.match(html, /href="\/account"/);
+  assert.match(html, /<a class="signin" href="\/signin\/web">Sign in<\/a>/);
+  assert.ok(!html.includes('href="/account"'), 'no account link until signed in');
   assert.ok(!/<script/i.test(html));
   assert.match(html, /rel="icon" href="\/assets\/favicon\.svg"/);
   assert.match(html, /property="og:image" content="https:\/\/site\.test\/assets\/og-image\.png"/);

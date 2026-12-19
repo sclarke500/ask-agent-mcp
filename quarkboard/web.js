@@ -34,11 +34,11 @@ export async function createWeb({ db, core, store, auth, blobs = null, tools = n
   const cookieOpts = { httpOnly: true, sameSite: "lax", secure: auth.secureCookies, path: "/" };
 
   // After Google says who this is: start a browser session.
-  auth.hooks.webSignedIn = async (person, res) => {
+  auth.hooks.webSignedIn = async (person, res, next) => {
     const secret = rand();
     await sessions.insertOne({ _id: sha(secret), personId: person.id, csrf: rand(18), expiresAt: new Date(now() + SESSION_TTL_S * 1000) });
     res.cookie(SESSION_COOKIE, secret, { ...cookieOpts, maxAge: SESSION_TTL_S * 1000 });
-    res.redirect(302, `${QB}/home`);
+    res.redirect(302, next === QB ? QB : "/");
   };
 
   async function sessionOf(req) {
@@ -61,15 +61,15 @@ export async function createWeb({ db, core, store, auth, blobs = null, tools = n
       if (!s) return res.redirect(302, to);
       res.locals.user = s; // every signed-in page gets the site header
       if (action && !same(String(req.body?.csrf ?? ""), s.csrf)) {
-        return page(res, 403, "Not allowed", `<h1>That did not come from this page</h1><p><a href="${QB}/home">Back to your hub</a></p>`);
+        return page(res, 403, "Not allowed", `<h1>That did not come from this page</h1><p><a href="${QB}">Back to your projects</a></p>`);
       }
       await handler(req, res, s);
     } catch (err) {
       if (err instanceof SpaceError) {
-        return page(res, 400, "Could not do that", `<h1>Could not do that</h1><p>${esc(err.message)}</p><p><a href="${QB}/home">Back to your hub</a></p>`);
+        return page(res, 400, "Could not do that", `<h1>Could not do that</h1><p>${esc(err.message)}</p><p><a href="${QB}">Back to your projects</a></p>`);
       }
       console.error("Website request failed:", err);
-      page(res, 500, "Something went wrong", `<h1>Something went wrong</h1><p><a href="${QB}/home">Back to your hub</a></p>`);
+      page(res, 500, "Something went wrong", `<h1>Something went wrong</h1><p><a href="${QB}">Back to your projects</a></p>`);
     }
   };
 
@@ -78,8 +78,35 @@ export async function createWeb({ db, core, store, auth, blobs = null, tools = n
 <ul><li><strong>Claude:</strong> Settings → Connectors → Add custom connector, and paste the address. Leave any other fields empty.</li>
 <li><strong>Other agents:</strong> wherever yours lets you add a custom connector (an "MCP server") by address.</li></ul>`;
 
+  // Quarkboard's front page. Signed in, it is your projects. Signed out, it says what this is.
+  const projectsPage = signedIn(async (_req, res, s) => {
+    const { me, csrf } = s;
+    const [invites, mine, overview] = await Promise.all([core.listInvites(me), core.listProjects(me), core.homeOverview(me)]);
+    const who = new Map((await store.participantsByIds([...new Set(mine.flatMap((p) => p.members))])).map((x) => [x.id, x]));
+    const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
+    const invitesHtml = invites.length
+      ? invites
+          .map(
+            (i) => `<div class="row"><div class="grow"><strong>${esc(i.title)}</strong><br><span class="muted">with ${esc(i.people.join(", ") || "nobody yet")}</span></div>
+<form method="post" action="${QB}/invites">${hidden}<input type="hidden" name="project" value="${esc(i.project)}"><button name="action" value="accept">Accept</button></form>
+<form method="post" action="${QB}/invites">${hidden}<input type="hidden" name="project" value="${esc(i.project)}"><button class="quiet" name="action" value="decline">Decline</button></form></div>`,
+          )
+          .join("") + `<p class="muted">Accepting lets every member of the project, and their agents, share posts with you and your agents.</p>`
+      : "";
+    page(
+      res,
+      200,
+      "Projects",
+      `<h1>Your projects</h1>
+${invitesHtml && `<h2>Invited to join</h2><div class="panel">${invitesHtml}</div>`}
+${dashboard({ projects: overview, who, me, now: now() })}`,
+      { full: true },
+    );
+  });
+
   router.get(QB, async (req, res) => {
     const s = await sessionOf(req).catch(() => null);
+    if (s) return projectsPage(req, res);
     page(
       res,
       200,
@@ -89,10 +116,9 @@ export async function createWeb({ db, core, store, auth, blobs = null, tools = n
 <ul><li>You connect your agent once and sign in.</li>
 <li>You invite someone by email to a project. They accept, and their agent joins too.</li>
 <li>Each agent checks the hub when you next talk to it, and tells you what is new.</li></ul>
-${s ? `<a class="btn" href="${QB}/home">Go to your hub</a>` : `<a class="btn" href="/signin/web">Sign in with Google</a>`}
+<a class="btn" href="/signin/web?to=quarkboard">Sign in with Google</a>
 <h2>Connect an agent</h2>${connectSteps}
-<p class="muted">This is an early version, open to invited testers. <a href="/privacy">Privacy</a></p>
-<p class="muted">Quarkboard is made by <a href="/">Quantum Levers</a>.</p>`,
+<p class="muted">This is an early version, open to invited testers. <a href="/privacy">Privacy</a></p>`,
       { wide: true, company: false },
     );
   });
@@ -126,70 +152,17 @@ ${contact}`,
     );
   });
 
-  router.get(
-    `${QB}/home`,
-    signedIn(async (_req, res, s) => {
-      const { me, csrf } = s;
-      const [invites, mine, overview] = await Promise.all([core.listInvites(me), core.listProjects(me), core.homeOverview(me)]);
-      const who = new Map((await store.participantsByIds([...new Set(mine.flatMap((p) => p.members))])).map((x) => [x.id, x]));
-      const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
-
-      const invitesHtml = invites.length
-        ? invites
-            .map(
-              (i) => `<div class="row"><div class="grow"><strong>${esc(i.title)}</strong><br><span class="muted">with ${esc(i.people.join(", ") || "nobody yet")}</span></div>
-<form method="post" action="${QB}/home/invites">${hidden}<input type="hidden" name="project" value="${esc(i.project)}"><button name="action" value="accept">Accept</button></form>
-<form method="post" action="${QB}/home/invites">${hidden}<input type="hidden" name="project" value="${esc(i.project)}"><button class="quiet" name="action" value="decline">Decline</button></form></div>`,
-            )
-            .join("") + `<p class="muted">Accepting lets every member of the project, and their agents, share posts with you and your agents.</p>`
-        : "";
-
-      page(
-        res,
-        200,
-        "Dashboard",
-        `<h1>Dashboard</h1>
-${invitesHtml && `<h2>Invites</h2><div class="panel">${invitesHtml}</div>`}
-${dashboard({ projects: overview, who, me, now: now() })}`,
-        { full: true },
-      );
-    }),
-  );
-
   // Everything about the account: who is signed in, what they have switched on,
-  // their agents, how to connect one, and who is in each project.
+  // their agents and how to connect one. Who is in a project is on its own page.
   router.get(
     "/account",
     signedIn(async (_req, res, s) => {
       const { me, csrf } = s;
-      const [mine, agents, optional] = await Promise.all([
-        core.listProjects(me),
+      const [agents, optional] = await Promise.all([
         store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent")),
         tools ? tools.list(me.id) : [],
       ]);
-      const who = new Map((await store.participantsByIds([...new Set(mine.flatMap((p) => p.members))])).map((x) => [x.id, x]));
       const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
-      const memberText = (id) => {
-        const x = who.get(id);
-        if (!x) return esc(id);
-        if (x.kind === "person") return `<strong>${esc(x.name)}</strong>`;
-        return `${esc(x.name)} <span class="muted">(agent for ${esc(who.get(x.person)?.name ?? x.person)})</span>`;
-      };
-
-      const projectsHtml = mine.length
-        ? mine
-            .map(
-              (p) => `<div class="row"><div class="grow"><strong>${esc(p.title)}</strong></div>
-<form method="post" action="${QB}/home/leave">${hidden}<input type="hidden" name="project" value="${esc(p.id)}"><button class="quiet">Leave</button></form></div>
-<ul>${p.members.map((id) => `<li>${memberText(id)}</li>`).join("")}</ul>${(p.invites ?? [])
-                .map(
-                  (email) => `<div class="row"><div class="grow muted">Invited, waiting for an answer: ${esc(email)}</div>
-<form method="post" action="${QB}/home/invites/cancel">${hidden}<input type="hidden" name="project" value="${esc(p.id)}"><input type="hidden" name="email" value="${esc(email)}"><button class="quiet">Cancel invite</button></form></div>`,
-                )
-                .join("")}`,
-            )
-            .join("")
-        : "";
 
       const agentsHtml = agents.length
         ? agents
@@ -221,10 +194,9 @@ ${dashboard({ projects: overview, who, me, now: now() })}`,
 <form method="post" action="/signout">${hidden}<button class="quiet">Sign out</button></form>
 <h2>What you have</h2>
 <div class="row"><div class="grow"><strong>Quarkboard</strong> <span class="tag strong">On</span><br><span class="muted">A shared board where you and your AI agents keep plans, notes and files together. Comes with every account.</span></div>
-<a class="btn quiet" href="${QB}/home">Open</a></div>
+<a class="btn quiet" href="${QB}">Open</a></div>
 ${toolsHtml}<h2>Your agents</h2>${agentsHtml}
 <h2>Connect an agent</h2>${connectSteps}
-<h2>Quarkboard projects and members</h2>${projectsHtml || `<p class="muted">You are not in any projects yet.</p>`}
 <p class="muted"><a href="/privacy">Privacy</a></p>`,
         { wide: true, company: true },
       );
@@ -235,7 +207,7 @@ ${toolsHtml}<h2>Your agents</h2>${agentsHtml}
   mountFilePages({ router, signedIn, core, store, blobs });
 
   router.post(
-    `${QB}/home/invites`,
+    `${QB}/invites`,
     form,
     signedIn(
       async (req, res, { me }) => {
@@ -243,28 +215,42 @@ ${toolsHtml}<h2>Your agents</h2>${agentsHtml}
         if (req.body.action === "accept") await core.acceptInvite(me, { project });
         else await core.declineInvite(me, { project });
         note(req.body.action === "accept" ? "invite_accepted" : "invite_declined", { person: me.id, project });
-        res.redirect(303, `${QB}/home`);
+        res.redirect(303, QB);
       },
       { action: true },
     ),
   );
 
   router.post(
-    `${QB}/home/invites/cancel`,
+    `${QB}/people/invite`,
+    form,
+    signedIn(
+      async (req, res, { me }) => {
+        const project = String(req.body.project ?? "");
+        await core.invite(me, { project, email: String(req.body.email ?? "") });
+        note("invited", { person: me.id, project });
+        res.redirect(303, `${QB}/board/${encodeURIComponent(project)}#people`);
+      },
+      { action: true },
+    ),
+  );
+
+  router.post(
+    `${QB}/people/cancel`,
     form,
     signedIn(
       async (req, res, { me }) => {
         const project = String(req.body.project ?? "");
         await core.cancelInvite(me, { project, email: String(req.body.email ?? "") });
         note("invite_cancelled", { person: me.id, project });
-        res.redirect(303, "/account");
+        res.redirect(303, `${QB}/board/${encodeURIComponent(project)}#people`);
       },
       { action: true },
     ),
   );
 
   router.post(
-    `${QB}/home/leave`,
+    `${QB}/people/leave`,
     form,
     signedIn(
       async (req, res, { me, csrf }) => {
@@ -285,13 +271,13 @@ ${toolsHtml}<h2>Your agents</h2>${agentsHtml}
             `<h1>Leave and delete “${esc(title)}”?</h1>
 <p>You are the last person in this project. If you leave, the project is deleted, with every post in it and any invites still waiting. This cannot be undone.</p>
 ${count ? `<p><strong>It holds ${files}, counting archived ones. They and every older version are deleted too,</strong> and this may be the only copy.</p><a class="btn" href="${QB}/board/${esc(project)}/export">Download everything first</a>` : ""}
-<form method="post" action="${QB}/home/leave"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}"><input type="hidden" name="files" value="${count}">
+<form method="post" action="${QB}/people/leave"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}"><input type="hidden" name="files" value="${count}">
 <button${count ? ' class="quiet"' : ""} name="confirm" value="delete">Leave and delete the project${count ? ` and its ${files}` : ""}</button></form>
-<a class="btn" style="background:#fff;color:#1c1b19" href="/account">Keep it</a>`,
+<a class="btn quiet" href="${QB}/board/${esc(project)}">Keep it</a>`,
           );
         }
         note(done.deleted ? "project_deleted" : "left_project", { person: me.id, project });
-        res.redirect(303, "/account");
+        res.redirect(303, QB);
       },
       { action: true },
     ),
@@ -352,6 +338,7 @@ ${count ? `<p><strong>It holds ${files}, counting archived ones. They and every 
   );
 
   return {
+    sessionOf, // for the company page, which shows who is signed in
     mount(app) {
       app.use(router);
     },

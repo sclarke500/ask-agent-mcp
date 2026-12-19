@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6.74 6.24 506.52 506.52" width="506.52" height="506.52">
+  <!-- Quarkboard Flat Icon, Variant 2: cream note + upright cherry-red rocket tack, transparent background -->
+  <!-- Quarkboard Flat Icon, Variant 2: note + upright rocket tack alone -->
+  <rect x="106" y="214" width="300" height="270" rx="10" fill="#F6EBC8" stroke="#041C34" stroke-width="12"/><g stroke="#041C34" stroke-width="12" stroke-linecap="round"><line x1="140" y1="311.2" x2="372.0" y2="311.2"/><line x1="140" y1="357.1" x2="372.0" y2="357.1"/><line x1="140" y1="403.0" x2="304.0" y2="403.0"/></g>
+  <g transform="translate(256 26) scale(1.0)" stroke="#041C34" stroke-width="10.00" stroke-linejoin="round">
+    <path d="M-15.0 182 L15.0 182 L17.0 216 Q17.0 222 11.0 222 L-11.0 222 Q-17.0 222 -17.0 216 Z" fill="#0B86A3"/>
+    <path d="M-49 114 L-100 204 Q-110 214 -98 218 L-52 184 Z" fill="#F6EBC8"/>
+    <path d="M 49.0 114 L 100.0 204 Q 110.0 214 98.0 218 L 52.0 184 Z" fill="#F6EBC8"/>
+    <path d="M0 0 C27.5 23.4 50 51.5 50 78 L50 176 Q50 186 40 186 L-40 186 Q-50 186 -50 176 L-50 78 C-50 51.5 -27.5 23.4 0 0 Z" fill="#E42C2C"/>
+    <circle cx="0" cy="108" r="23" fill="#16AEC8" stroke-width="8.00"/>
+  </g>
+</svg>

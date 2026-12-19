@@ -16,6 +16,8 @@
 import express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 
@@ -30,7 +32,18 @@ const rand = (n = 32) => randomBytes(n).toString("base64url");
 // Where Quarkboard's own pages live on the site. The account, sign-in and privacy pages are at the root.
 export const QB = "/quarkboard";
 // Tab and home-screen icons, for the <head> of every page. The files are served by site/.
-export const ICON_LINKS = `<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">`;
+// Quarkboard's own pages carry its icon; the company, account and sign-in pages carry the company's.
+export const iconLinks = (company = true) => {
+  const pre = company ? "" : "qb-";
+  return `<link rel="icon" href="/assets/${pre}favicon.svg" type="image/svg+xml"><link rel="icon" href="${company ? "/favicon.ico" : "/assets/qb-favicon.ico"}" sizes="32x32"><link rel="apple-touch-icon" href="/assets/${pre}apple-touch-icon.png">`;
+};
+// A one-colour logo file, ready to sit in a page and take its text colour.
+const inlineLogo = (file, label) =>
+  readFileSync(fileURLToPath(new URL(`../site/assets/${file}`, import.meta.url)), "utf8")
+    .replace(/<svg([^>]*?)\swidth="[^"]*"\sheight="[^"]*"/, "<svg$1")
+    .replace("<svg", `<svg role="img" aria-label="${label}"`);
+const QB_LOGO = inlineLogo("qb-quiet-oneline.svg", "Quarkboard");
+const QB_BY = inlineLogo("qb-endorsement.svg", "Quarkboard by Quantum Levers");
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -45,8 +58,8 @@ export function page(res, status, title, body, { wide = false, full = false, com
   company ??= !user;
   const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
   const header = user
-    ? `<header class="top"><div class="in">${company ? `<a class="logo" href="/">Quantum Levers</a>` : `<a class="logo" href="${QB}/home">Quarkboard</a>`}<nav aria-label="Account">${company ? `
-<a href="${QB}/home">Quarkboard</a>` : ""}
+    ? `<header class="top"><div class="in">${company ? `<a class="logo" href="/">Quantum Levers</a>` : `<a class="logo mark" href="${QB}">${QB_LOGO}</a>`}<nav aria-label="Account">${company ? `
+<a href="${QB}">Quarkboard</a>` : ""}
 <a class="me" href="/account" aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></a>
 <a href="/account">Account</a>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button class="link">Sign out</button></form></nav></div></header>`
@@ -61,7 +74,7 @@ export function page(res, status, title, body, { wide = false, full = false, com
       "referrer-policy": "no-referrer",
     })
     .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · ${company ? "Quantum Levers" : "Quarkboard"}</title>${ICON_LINKS}
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · ${company ? "Quantum Levers" : "Quarkboard"}</title>${iconLinks(company)}
 <style>
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
 main{max-width:26rem;margin:8vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
@@ -92,13 +105,14 @@ blockquote{margin:.75rem 0;padding-left:.9rem;border-left:3px solid #e6e4df;colo
 .diff ins{background:#e3f4e1;text-decoration:none}.diff del{background:#fbe4e1;text-decoration:none}
 .brand{font-weight:600;letter-spacing:.02em;color:#6b6a66;font-size:.85rem;margin:0 0 1rem}
 header.top{background:#fff;border-bottom:1px solid #e6e4df}header.top .in{max-width:64rem;margin:0 auto;padding:.6rem 1.25rem;display:flex;align-items:center;justify-content:space-between;gap:1rem}
-.logo{font-weight:700;letter-spacing:.02em;text-decoration:none}header.top nav{display:flex;align-items:center;gap:1rem;font-size:.9rem}header.top form{margin:0}
+.logo{font-weight:700;letter-spacing:.02em;text-decoration:none}.mark svg{display:block;height:2rem;width:auto}.brand.mark svg{height:1.9rem;color:#1c1b19}
+footer.by{max-width:64rem;margin:2rem auto;padding:0 1.25rem;color:#8a8882}footer.by a{color:inherit;display:inline-block}footer.by svg{display:block;height:2.4rem;width:auto}header.top nav{display:flex;align-items:center;gap:1rem;font-size:.9rem}header.top form{margin:0}
 .me{display:flex;align-items:center;gap:.4rem;text-decoration:none}.me .who{margin:0}button.link{display:inline;width:auto;margin:0;padding:0;border:0;background:none;color:#1c1b19;font-size:.9rem;text-decoration:underline}
 header.top+main{margin-top:2rem}main.full{max-width:64rem;margin:1.5rem auto;padding:0 1.25rem;background:none;box-shadow:none;border-radius:0}
 main.full h1{font-size:1.4rem}main.full .card{background:#fff}main.full .panel{background:#fff;border:1px solid #e6e4df;border-radius:10px;padding:.25rem 1rem}main.full ul.waiting li:last-child{border-bottom:0}
 main.full h2{border-top:0;padding-top:0;margin:1.75rem 0 .6rem}
 @media(max-width:36rem){header.top .name,header.top nav>a:not(.me){display:none}header.top+main.wide{margin-top:0}}
-</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : company ? `<p class="brand"><a href="/">Quantum Levers</a></p>` : `<p class="brand"><a href="${QB}">Quarkboard</a></p>`}${body}</main></body></html>`);
+</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : company ? `<p class="brand"><a href="/">Quantum Levers</a></p>` : `<p class="brand mark"><a href="${QB}">${QB_LOGO}</a></p>`}${body}</main>${company ? "" : `<footer class="by"><a href="/">${QB_BY}</a></footer>`}</body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {
@@ -248,12 +262,12 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
 
   const router = express.Router();
   const form = express.urlencoded({ extended: false });
-  const hooks = { webSignedIn: (_person, res) => res.redirect(302, "/") };
+  const hooks = { webSignedIn: (_person, res, _next) => res.redirect(302, "/") };
 
-  // Starts a sign-in to the website itself.
-  router.get("/signin/web", async (_req, res) => {
+  // Starts a sign-in to the website itself. ?to=quarkboard lands there afterwards; otherwise the front page.
+  router.get("/signin/web", async (req, res) => {
     const tx = rand();
-    await txs.insertOne({ _id: tx, web: true, clientName: "the Quantum Levers website", createdAt: new Date(now()) });
+    await txs.insertOne({ _id: tx, web: true, next: req.query.to === "quarkboard" ? QB : "/", clientName: "the Quantum Levers website", createdAt: new Date(now()) });
     res.redirect(302, `/signin?tx=${tx}`);
   });
   const cookieOf = (req) => /(?:^|;\s*)acl_signin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "";
@@ -304,7 +318,7 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
       // A sign-in to the website, not an agent connecting: no consent step, no code.
       await txs.deleteOne({ _id: tx._id });
       res.clearCookie(COOKIE, { path: "/signin" });
-      return hooks.webSignedIn(person, res);
+      return hooks.webSignedIn(person, res, tx.next === QB ? QB : "/");
     }
     await txs.updateOne({ _id: tx._id }, { $set: { personId: person.id } });
     res.redirect(302, `/signin/consent?tx=${encodeURIComponent(tx._id)}`);

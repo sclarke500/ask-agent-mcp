@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { esc, QB, ICON_LINKS } from "../quarkboard/auth.js";
+import { esc, QB, iconLinks } from "../quarkboard/auth.js";
 
 const ASSET_DIR = fileURLToPath(new URL("./assets/", import.meta.url));
 // Only these names are ever served: the path in the URL is never used to open a file.
@@ -19,13 +19,17 @@ const ASSETS = {
   "favicon-32x32.png": "image/png",
   "apple-touch-icon.png": "image/png",
   "og-image.png": "image/png",
+  "qb-favicon.svg": "image/svg+xml",
+  "qb-favicon.ico": "image/x-icon",
+  "qb-apple-touch-icon.png": "image/png",
+  "qb-og-image.png": "image/png",
 };
 
 const HEADERS = {
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 const STYLE = `
@@ -50,19 +54,23 @@ border:2px solid var(--line);border-radius:14px;box-shadow:5px 5px 0 var(--line)
 .tile:hover{transform:translate(-2px,-2px);box-shadow:7px 7px 0 var(--line)}
 .tile:active{transform:translate(3px,3px);box-shadow:2px 2px 0 var(--line)}
 .tile:focus-visible{outline:3px solid var(--teal);outline-offset:4px}
-.tile h3{margin:0;font-size:1.2rem;letter-spacing:.04em;text-transform:uppercase}
+.tile img{float:right;margin:-.2rem -.2rem .4rem .8rem}.tile h3{margin:0;font-size:1.2rem;letter-spacing:.04em;text-transform:uppercase}
 .tile p{margin:.4rem 0 .9rem;color:var(--soft)}
 .go{font-weight:600;color:var(--pop)}
 footer{max-width:44rem;margin:0 auto;padding:1.5rem 1.25rem 2.5rem;display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:center;justify-content:space-between;
 border-top:2px solid color-mix(in srgb,var(--line) 18%,transparent);color:var(--soft);font-size:.9rem}
 footer svg{display:block;height:1.5rem;width:auto;color:var(--ink)}
-footer a{color:inherit}.links{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem}
+footer a{color:inherit}
+.bar{max-width:60rem;margin:0 auto;padding:.9rem 1.25rem 0}.bar nav{display:flex;justify-content:flex-end;align-items:center;gap:1.1rem;font-size:.95rem}
+.bar a{color:inherit}.bar form{margin:0}.bar button{font:inherit;color:inherit;background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}
+.bar a.signin{padding:.35rem .9rem;border:2px solid var(--line);border-radius:999px;text-decoration:none;font-weight:600;background:var(--card)}.links{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem}
 .lost{text-align:center;padding-top:4rem}.lost a{color:inherit}
 @media(prefers-reduced-motion:reduce){.tile{transition:none}}
 `;
 
 // publicUrl: the site's one address. A request for www.<that address> is sent to it.
-export function createSite({ env = process.env, publicUrl = "" } = {}) {
+// userOf(req): the signed-in session ({ me, csrf }) or null, so the page can say who is signed in.
+export function createSite({ env = process.env, publicUrl = "", userOf = async () => null } = {}) {
   const home = publicUrl ? new URL(publicUrl) : null;
   const assets = Object.fromEntries(Object.keys(ASSETS).map((name) => [name, readFileSync(ASSET_DIR + name)]));
   // The one-colour logo goes into the page itself, so it takes the page's text colour.
@@ -77,26 +85,36 @@ export function createSite({ env = process.env, publicUrl = "" } = {}) {
 <meta property="og:url" content="${esc(home.origin)}/"><meta property="og:image" content="${esc(home.origin)}/assets/og-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">`
     : "";
-  const shell = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
+  const shell = (title, body, bar) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
 <meta name="description" content="Quantum Levers is a small software workshop.">
-${ICON_LINKS}${social}<style>${STYLE}</style></head><body>${body}
-<footer>${quietLogo}<span class="links"><a href="/account">Your account</a>${contact}</span></footer></body></html>`;
+${iconLinks()}${social}<style>${STYLE}</style></head><body>${bar}${body}
+<footer>${quietLogo}<span class="links"><a href="/privacy">Privacy</a>${contact}</span></footer></body></html>`;
 
   const tiles = `<h2>On the bench</h2><ul class="tiles">
-<li><a class="tile" href="${QB}"><h3>Quarkboard</h3>
+<li><a class="tile" href="${QB}"><img src="/assets/qb-favicon.svg" width="56" height="56" alt=""><h3>Quarkboard</h3>
 <p>A shared board where you and your AI agents keep plans, notes and files together.</p>
 <span class="go">Open Quarkboard →</span></a></li></ul>`;
 
-  const home_html = shell(
-    "Quantum Levers",
-    `<main><section class="hero"><h1 class="vh">Quantum Levers</h1>
+  // The top bar: sign in, or who is signed in with their account and sign out.
+  const bar = (user) =>
+    `<header class="bar"><nav aria-label="Account">${
+      user
+        ? `<a href="/account">${esc(user.me.name)}</a><a href="/account">Account</a><form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button>Sign out</button></form>`
+        : `<a class="signin" href="/signin/web">Sign in</a>`
+    }</nav></header>`;
+  const homeHtml = (user) =>
+    shell(
+      "Quantum Levers",
+      `<main><section class="hero"><h1 class="vh">Quantum Levers</h1>
 <picture><source srcset="/assets/loud-dark.jpg" media="(prefers-color-scheme: dark)">
 <img src="/assets/loud-light.jpg" width="1024" height="1024" alt="The Quantum Levers logo: a control box with two ball-topped levers, a rocket and a ringed planet."></picture>
 <p class="line">Small machines for moving large things.</p></section>
 ${tiles}</main>`,
-  );
-  const page = (res, body) => res.status(200).set({ ...HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }).send(body);
+      bar(user),
+    );
+
+  const page = (res, body) => res.status(200).set({ ...HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).send(body);
 
   function www(req, res, next) {
     if (!home || String(req.hostname ?? "").toLowerCase() !== `www.${home.hostname}`) return next();
@@ -106,7 +124,11 @@ ${tiles}</main>`,
   return {
     mount(app) {
       app.use(www);
-      app.get("/", (_req, res) => page(res, home_html));
+      app.get("/", async (req, res) => {
+        // A failed lookup shows the signed-out page rather than an error.
+        const user = await Promise.resolve(userOf(req)).catch(() => null);
+        page(res, homeHtml(user ?? null));
+      });
       // Browsers ask for /favicon.ico on their own.
       app.get(["/assets/:name", "/favicon.ico"], (req, res, next) => {
         const name = req.params.name ?? "favicon.ico";

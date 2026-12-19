@@ -293,12 +293,12 @@ async function webSignIn(googleCode) {
   const cookie = pageRes.headers.get('set-cookie').split(';')[0];
   const cb = await get(`/signin/google/callback?code=${googleCode}&state=${tx}`, cookie);
   assert.equal(cb.status, 302);
-  assert.equal(cb.headers.get('location'), '/quarkboard/home');
+  assert.equal(cb.headers.get('location'), '/');
   const session = cb.headers.getSetCookie().find((c) => c.startsWith('bbh_session=')).split(';')[0];
   assert.match(cb.headers.getSetCookie().find((c) => c.startsWith('bbh_session=')), /HttpOnly/);
   return session;
 }
-const home = async (session) => (await get('/quarkboard/home', session)).text();
+const home = async (session) => (await get('/quarkboard', session)).text();
 const settings = async (session) => (await get('/account', session)).text();
 const csrfOf = (html) => /name="csrf" value="([^"]+)"/.exec(html)[1];
 
@@ -307,10 +307,16 @@ t('the home and privacy pages are public; the hub page needs a sign-in', async (
   assert.equal(landing.status, 200);
   assert.match(await landing.text(), /http:\/\/127\.0\.0\.1:3207\/mcp/);
   assert.equal((await get('/privacy')).status, 200);
-  const r = await get('/quarkboard/home');
+  assert.match(await (await get('/quarkboard', 'bbh_session=made-up')).text(), /Sign in with Google/);
+  // A project page sends a stranger to Quarkboard's front page.
+  const r = await get('/quarkboard/board/p1');
   assert.equal(r.status, 302);
   assert.equal(r.headers.get('location'), '/quarkboard');
-  assert.equal((await get('/quarkboard/home', 'bbh_session=made-up')).status, 302);
+  // Signing in from Quarkboard's front page lands back on it.
+  const start = await get('/signin/web?to=quarkboard');
+  const tx = new URLSearchParams(start.headers.get('location').split('?')[1]).get('tx');
+  const cookie = (await get(start.headers.get('location'))).headers.get('set-cookie').split(';')[0];
+  assert.equal((await get(`/signin/google/callback?code=code-dad&state=${tx}`, cookie)).headers.get('location'), '/quarkboard');
   // The account page sends a stranger straight to sign-in.
   assert.equal((await get('/account')).headers.get('location'), '/signin/web');
 });
@@ -331,21 +337,25 @@ t('a person with no agent can sign in on the website and accept an invite there'
   assert.match(html, /value="accept"/);
 
   // A form posted without this page's token is refused.
-  const forged = await postForm('/quarkboard/home/invites', { project: p.id, action: 'accept' }, dad);
+  const forged = await postForm('/quarkboard/invites', { project: p.id, action: 'accept' }, dad);
   assert.equal(forged.status, 403);
   assert.ok(!(await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 
-  const ok = await postForm('/quarkboard/home/invites', { project: p.id, action: 'accept', csrf: csrfOf(html) }, dad);
+  const ok = await postForm('/quarkboard/invites', { project: p.id, action: 'accept', csrf: csrfOf(html) }, dad);
   assert.equal(ok.status, 303);
   html = await home(dad);
   assert.match(html, /class="who"[^>]*aria-label="Steve"/); // shared with someone else
-  assert.ok(!html.includes('<h2>Invites</h2>'));
-  assert.ok(!html.includes('action="/home/leave"'));
-  assert.match(await settings(dad), /action="\/quarkboard\/home\/leave"/);
+  assert.ok(!html.includes('<h2>Invited to join</h2>'));
+  // Who is in a project, and leaving it, are on the project's own page.
+  assert.ok(!html.includes('/people/leave'));
+  assert.ok(!(await settings(dad)).includes('/people/leave'));
+  const board = await (await get(`/quarkboard/board/${p.id}`, dad)).text();
+  assert.match(board, /<h2 id="people">People<\/h2>.*<strong>Steve<\/strong>.*Agents: [^<]*Claude.*<strong>Dad<\/strong> <span class="muted">\(you\)/s);
+  assert.match(board, /action="\/quarkboard\/people\/leave"/);
   assert.ok((await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 
   // Leaving takes him out again.
-  assert.equal((await postForm('/quarkboard/home/leave', { project: p.id, csrf: csrfOf(html) }, dad)).status, 303);
+  assert.equal((await postForm('/quarkboard/people/leave', { project: p.id, csrf: csrfOf(html) }, dad)).status, 303);
   assert.ok(!(await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 });
 
@@ -358,28 +368,40 @@ t('members see who is invited and can cancel; the last person leaving must confi
   assert.deepEqual((await tool(agent, 'list_projects')).projects.find((x) => x.id === p.id).invited_waiting, ['dad@example.com', 'aunt@example.com']);
 
   const steve = await webSignIn('code-steve');
-  let html = await settings(steve);
+  const people = async () => (await get(`/quarkboard/board/${p.id}`, steve)).text();
+  let html = await people();
   assert.match(html, /Invited, waiting for an answer: aunt@example\.com/);
+  assert.ok(!(await settings(steve)).includes('aunt@example.com'), 'not on the account page');
   const csrf = csrfOf(html);
+
+  // Inviting from the project page.
+  assert.equal((await postForm('/quarkboard/people/invite', { project: p.id, email: 'not an address', csrf }, steve)).status, 400);
+  const invited = await postForm('/quarkboard/people/invite', { project: p.id, email: 'Cousin@Example.com', csrf }, steve);
+  assert.equal(invited.status, 303);
+  assert.equal(invited.headers.get('location'), `/quarkboard/board/${p.id}#people`);
+  assert.match(await people(), /waiting for an answer: cousin@example\.com/);
+  assert.equal((await postForm('/quarkboard/people/cancel', { project: p.id, email: 'cousin@example.com', csrf }, steve)).status, 303);
 
   // Someone outside the project cannot cancel its invites.
   const dad = await webSignIn('code-dad');
-  const outside = await postForm('/quarkboard/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf: csrfOf(await home(dad)) }, dad);
+  const dadCsrf = csrfOf(await settings(dad));
+  const outside = await postForm('/quarkboard/people/cancel', { project: p.id, email: 'aunt@example.com', csrf: dadCsrf }, dad);
   assert.equal(outside.status, 400);
+  assert.equal((await postForm('/quarkboard/people/invite', { project: p.id, email: 'x@example.com', csrf: dadCsrf }, dad)).status, 400);
 
-  assert.equal((await postForm('/quarkboard/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf }, steve)).status, 303);
-  html = await settings(steve);
+  assert.equal((await postForm('/quarkboard/people/cancel', { project: p.id, email: 'aunt@example.com', csrf }, steve)).status, 303);
+  html = await people();
   assert.ok(!html.includes('aunt@example.com'));
   assert.match(html, /waiting for an answer: dad@example\.com/);
 
   // Leave: a warning first, and nothing is deleted yet.
-  const warn = await postForm('/quarkboard/home/leave', { project: p.id, csrf }, steve);
+  const warn = await postForm('/quarkboard/people/leave', { project: p.id, csrf }, steve);
   assert.equal(warn.status, 200);
   assert.match(await warn.text(), /You are the last person in this project/);
   assert.ok((await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
 
   // Confirmed: the project, its posts and dad's invite are gone.
-  assert.equal((await postForm('/quarkboard/home/leave', { project: p.id, csrf, confirm: 'delete' }, steve)).status, 303);
+  assert.equal((await postForm('/quarkboard/people/leave', { project: p.id, csrf, confirm: 'delete' }, steve)).status, 303);
   assert.ok(!(await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
   assert.match((await tool(agent, 'list_changes_since', { project: p.id })).error, /no_such_project/);
   assert.ok(!(await home(dad)).includes('Short lived'));
@@ -424,7 +446,8 @@ t('signing out ends the session', async () => {
   const html = await home(steve);
   assert.equal((await postForm('/signout', {}, steve)).status, 403);
   assert.equal((await postForm('/signout', { csrf: csrfOf(html) }, steve)).status, 303);
-  assert.equal((await get('/quarkboard/home', steve)).status, 302);
+  assert.match(await home(steve), /Sign in with Google/);
+  assert.equal((await get('/account', steve)).status, 302);
 });
 
 // One connection for the tests below: registering an agent is rate limited.
@@ -491,10 +514,13 @@ t('topics, decisions and a request between boards, through the tools and on the 
   const waiting = (html) => /<h2>Waiting for you<\/h2>(.*?)<h2>/s.exec(html)[1];
   assert.match(waiting(await read(`/quarkboard/board/${p}`)), /Call it Pear.*Would replace <a[^>]*>Call it Apple/s);
   const hub = await home(steve);
-  assert.match(hub, new RegExp(`<a href="/quarkboard/board/${p}#c2">Call it Pear</a>`));
-  const cardOf = (title) => hub.split('<li class="card">').find((x) => x.includes(`>${title}</a></h3>`));
-  assert.match(cardOf('App &lt;one&gt;'), /1 waiting.*Product &lt;names&gt;.*Pick a &lt;name&gt;.*Claude, just now/s);
-  assert.match(cardOf('The hub'), /No topics yet.*No activity yet/s);
+  // Each project once, as a card; the one with something to do comes first and says what.
+  const cardOf = (title) => hub.split('<li class="card').find((x) => x.includes(`>${title}</a></h3>`));
+  for (const id of [p, b]) assert.equal(hub.split(`href="/quarkboard/board/${id}`).length - 1, 1, 'each project is listed once');
+  assert.ok(!hub.includes('Waiting for you'));
+  assert.match(cardOf('App &lt;one&gt;'), /^ todo">.*1 to do.*To decide:<\/span> Call it Pear.*Product &lt;names&gt;.*Claude, just now/s);
+  assert.match(cardOf('The hub'), /^">.*No topics yet.*No activity yet/s);
+  assert.ok(hub.indexOf('App &lt;one&gt;') < hub.indexOf('The hub'));
   assert.ok(!/<names>|<name>|<one>/.test(hub));
   await tool(claude, 'update_card', { project: p, card: 'c2', status: 'decided', decided_by: 'Steve' });
   let html = await read(`/quarkboard/board/${p}`);
@@ -631,7 +657,7 @@ t('a PDF and an image are uploaded, come back the same, and go into the export',
 
   // Leaving as the last person names the number of files, and only then deletes.
   const csrf = csrfOf(await home(steve));
-  const leave = (x) => postForm('/quarkboard/home/leave', { csrf, project: p, ...x }, steve);
+  const leave = (x) => postForm('/quarkboard/people/leave', { csrf, project: p, ...x }, steve);
   assert.match(await (await leave({})).text(), /It holds 4 files/);
   assert.equal((await leave({ confirm: 'delete', files: '3' })).status, 200);
   assert.equal((await get(`/quarkboard/board/${p}`, steve)).status, 200);

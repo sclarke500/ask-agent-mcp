@@ -67,9 +67,31 @@ export function mountBoardPages({ router, signedIn, core, store }) {
 
   router.get(
     `${QB}/board/:id`,
-    signedIn(async (req, res, { me }) => {
+    signedIn(async (req, res, { me, csrf }) => {
       const { o, url, list, fold } = await load(me, req.params.id);
       const { cards, topics, unfiled } = o;
+
+      // Who can see this project, and the way to let someone else in or to leave.
+      const mine = (await core.listProjects(me)).find((p) => p.id === o.project) ?? { members: [], invites: [] };
+      const who = new Map((await store.participantsByIds(mine.members)).map((x) => [x.id, x]));
+      const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(o.project)}">`;
+      const people = mine.members.map((id) => who.get(id)).filter((x) => x?.kind === "person");
+      const peopleHtml = `<h2 id="people">People</h2>
+<ul>${people
+        .map((x) => {
+          const agents = mine.members.map((id) => who.get(id)).filter((a) => a?.kind === "agent" && a.person === x.id);
+          return `<li><strong>${esc(x.name)}</strong>${x.id === me.id ? ` <span class="muted">(you)</span>` : ""}${agents.length ? `<br><span class="muted">Agents: ${agents.map((a) => esc(a.name)).join(", ")}</span>` : ""}</li>`;
+        })
+        .join("")}</ul>
+${(mine.invites ?? [])
+        .map(
+          (email) => `<div class="row"><div class="grow muted">Invited, waiting for an answer: ${esc(email)}</div>
+<form method="post" action="${QB}/people/cancel">${hidden}<input type="hidden" name="email" value="${esc(email)}"><button class="quiet">Cancel invite</button></form></div>`,
+        )
+        .join("")}
+<form class="row" method="post" action="${QB}/people/invite">${hidden}<input class="grow" name="email" type="email" required maxlength="254" placeholder="name@example.com" aria-label="Email address to invite"><button>Invite</button></form>
+<p class="muted">Someone you invite sees everything in this project once they accept, and so do their agents. Everyone here can see the address you invite.</p>
+<form class="row" method="post" action="${QB}/people/leave">${hidden}<span class="grow muted">Leaving takes you and your agents out of this project.</span><button class="quiet">Leave project</button></form>`;
 
       const topicRow = (t) => {
         const open = t.cards.filter((c) => inProgress(c) || waitsForYou(c) || notStarted(c)).length;
@@ -98,7 +120,7 @@ ${t.next ? `<br>Next: ${esc(t.next)}` : ""}<br><span class="muted">${plural(open
         res,
         200,
         o.title,
-        `<p class="muted"><a href="${QB}/home">← Dashboard</a></p><h1>${esc(o.title)}</h1>
+        `<p class="muted"><a href="${QB}">← Projects</a> · <a href="#people">People and invites</a></p><h1>${esc(o.title)}</h1>
 <h2>Waiting for you</h2>${list(cards.filter(waitsForYou), "Nothing. Proposed decisions and new requests show here.")}
 <h2>In progress</h2>${list(going, "Nothing is in progress.")}
 <h2>Topics</h2>${topicsHtml}
@@ -108,7 +130,8 @@ ${fold("Current decisions", of("decision", "decided"))}${fold("Ready to start", 
 ${cards.length ? "" : `<p class="muted">No cards yet. Ask one of your agents to add some.</p>`}
 ${await filesSection({ core, me, project: o.project })}
 <h2>Registry</h2>${o.topics.flatMap((t) => t.registry).length + unfiled.registry.length ? registryTable([...topics.flatMap((t) => t.registry), ...unfiled.registry]) : `<p class="muted">Nothing registered yet. Ask one of your agents to record the repos and services.</p>`}
-<p class="muted">This page is read-only. Your agents make the changes; you can ask any of them to.</p>`,
+${peopleHtml}
+<p class="muted">Cards, topics and files are changed by your agents; you can ask any of them to.</p>`,
         { wide: true },
       );
     }),
