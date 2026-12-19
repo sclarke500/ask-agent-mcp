@@ -3,7 +3,7 @@
 
 import { esc, QB } from "./auth.js";
 
-const ago = (ms, now) => {
+export const ago = (ms, now) => {
   const min = Math.max(0, Math.floor((now - ms) / 60000));
   if (min < 60) return min < 2 ? "just now" : `${min} min ago`;
   const h = Math.floor(min / 60);
@@ -11,7 +11,7 @@ const ago = (ms, now) => {
   const d = Math.floor(h / 24);
   return d < 14 ? (d === 1 ? "yesterday" : `${d} days ago`) : new Date(ms).toISOString().slice(0, 10);
 };
-const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
+export const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
 
 // One card for each project, once. Projects with something for you to do come
 // first, then ones with blocked work, then the most recently active.

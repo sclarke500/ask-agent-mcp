@@ -54,7 +54,8 @@ export const THEME_CSS = `
 @media(prefers-color-scheme:dark){:root{--bg:#0a1a30;--card:#10243f;--ink:#eef1f6;--soft:#a3b1c6;--line:#25395a;--edge:#3d5680;--pop:#ff6b5e;--on-pop:#0a1a30;--teal:#16aec8;--on-ink:#0a1a30;--cream:#001e41}}
 :root{--hair:color-mix(in srgb,var(--ink) 12%,transparent);--wash:color-mix(in srgb,var(--ink) 6%,transparent)}
 *{box-sizing:border-box}
-header.top{background:var(--card);border-bottom:1px solid var(--line)}
+html{scroll-padding-top:5rem}
+header.top{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line)}
 header.top .in{max-width:64rem;margin:0 auto;padding:.55rem 1.25rem;display:flex;align-items:center;gap:.9rem}
 header.top .logo{display:flex;align-items:center;gap:.55rem;color:var(--ink);text-decoration:none}
 header.top .logo img{display:block;width:2.5rem;height:2.5rem}header.top .logo svg{display:block;height:1.9rem;width:auto}
@@ -114,9 +115,10 @@ const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostna
 // Sends a page in the site's theme, under the site header.
 // user: the signed-in session ({ me, csrf }), taken from res.locals.user unless given.
 // full: a page-wide layout with no sheet, for the project cards. wide: a wider sheet.
+// css: extra styles for this page alone.
 // company: a page of the account or of sign-in, not of Quarkboard. Quarkboard's pages show
 // "Quarkboard" beside the logo. Signed-out pages are company pages unless told otherwise.
-export function page(res, status, title, body, { wide = false, full = false, company = null, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
+export function page(res, status, title, body, { wide = false, full = false, css = "", company = null, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
   company ??= !user;
   const header = siteHeader({ user, section: !company, signin: company ? "" : `/signin/web?to=quarkboard` });
   res
@@ -165,7 +167,7 @@ main.full{max-width:64rem;margin:1.75rem auto 0;padding:0 1.25rem;background:non
 main.full h1{font-size:1.5rem}main.full .card{background:var(--card)}main.full .panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.25rem 1rem}main.full ul.waiting li:last-child{border-bottom:0}
 main.full h2{border-top:0;padding-top:0;margin:1.75rem 0 .6rem}
 @media(prefers-reduced-motion:reduce){.card{transition:none}}
-</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${body}</main>${siteFooter()}</body></html>`);
+${css}</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${body}</main>${siteFooter()}</body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {

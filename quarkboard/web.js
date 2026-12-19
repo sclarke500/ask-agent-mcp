@@ -203,7 +203,7 @@ ${toolsHtml}<h2>Your agents</h2>${agentsHtml}
     }, { to: "/signin/web" }),
   );
 
-  mountBoardPages({ router, signedIn, core, store });
+  mountBoardPages({ router, signedIn, core, store, now });
   mountFilePages({ router, signedIn, core, store, blobs });
 
   router.post(

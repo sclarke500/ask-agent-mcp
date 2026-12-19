@@ -476,8 +476,10 @@ t('two agents work a board through the tools, and the person reads it on the web
   const p = (await tool(claude, 'create_project', { title: 'Forms world' })).id;
 
   await tool(grok, 'set_registry_entry', { project: p, key: 'forms-api', kind: 'render_service', name: 'forms-api', app: 'forms', notes: 'Deploys from <main>.' });
+  await tool(grok, 'set_registry_entry', { project: p, key: 'repo', kind: 'github_repo', name: 'forms', where: 'acme/forms', app: 'forms' });
+  await tool(grok, 'set_registry_entry', { project: p, key: 'odd', kind: 'other', name: 'odd', where: 'javascript:alert(1)' });
   assert.match((await tool(grok, 'set_registry_entry', { project: p, key: 'db', kind: 'atlas', name: 'x', where: 'mongodb+srv://u:pw@host.example.net/db' })).error, /looks_like_secret/);
-  assert.equal((await tool(claude, 'list_registry', { project: p })).entries.length, 1);
+  assert.equal((await tool(claude, 'list_registry', { project: p })).entries.length, 3);
 
   const card = await tool(grok, 'create_card', { project: p, title: 'Fee table for 2027', body: 'Line one\nLine two', about: 'forms-api', status: 'ready' });
   assert.equal(card.id, 'c1');
@@ -504,6 +506,11 @@ t('two agents work a board through the tools, and the person reads it on the web
   assert.match(html, /Agreed &lt;b&gt;scope&lt;\/b&gt;/);
   assert.match(html, /Deploys from &lt;main&gt;\./);
   assert.ok(!html.includes('<b>scope</b>'), 'card text is escaped');
+  // The workspace: counts across the top, recent work, and the registry with where things live.
+  assert.match(html, /<ul class="stats"><li><b>0<\/b><span>waiting for you<\/span><\/li><li><b>1<\/b><span>in progress/);
+  assert.match(html, /<h2>Recent work<\/h2><ol class="feed"><li><span class="when">just now<\/span><div><strong>[^<]+<\/strong> <span class="muted">on /);
+  assert.match(html, /<ul class="reg"><li class="app">forms<\/li>.*<a href="https:\/\/github\.com\/acme\/forms" rel="noopener noreferrer">acme\/forms<\/a>.*<li class="app">Other<\/li>/s);
+  assert.match(html, /<span class="meta">javascript:alert\(1\)<\/span>/, 'only plain addresses become links');
 
   // Someone who is not on the board cannot read it.
   const dad = await webSignIn('code-dad');
