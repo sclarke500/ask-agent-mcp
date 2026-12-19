@@ -329,6 +329,9 @@ t('a person with no agent can sign in on the website and accept an invite there'
   const dad = await webSignIn('code-dad');
   let html = await home(dad);
   assert.match(html, /<header class="top">[\s\S]*class="name">Dad</);
+  // Quarkboard is a section of the company's site: the company logo, then its name.
+  assert.match(html, /<a class="logo" href="\/"><svg[^>]*aria-label="Quantum Levers"[\s\S]*?<\/svg>\s*<\/a><span class="sep"[^>]*><\/span><a class="section" href="\/quarkboard">Quarkboard<\/a>/);
+  assert.ok(!(await settings(dad)).includes('class="section"'), 'the account page is the company\'s');
   assert.match(html, /href="\/account"/);
   assert.ok(!html.includes('dad@example.com'), 'account details are on the settings page');
   assert.match(await settings(dad), /Signed in as dad@example\.com/);

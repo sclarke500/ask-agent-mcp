@@ -40,7 +40,9 @@ const ask = (host, path, method = 'GET', cookie = '') =>
 test('signed in, the front page shows the name, the account and sign out', async () => {
   const r = await ask('site.test', '/', 'GET', 's=ok');
   const html = r.body.toString();
-  assert.match(html, /<a href="\/account">Ada &lt;b&gt;<\/a><a href="\/account">Account<\/a><form method="post" action="\/signout"><input type="hidden" name="csrf" value="tok123">/);
+  assert.match(html, /class="name">Ada &lt;b&gt;<\/span><\/a>\s*<a href="\/account">Account<\/a>\s*<form method="post" action="\/signout"><input type="hidden" name="csrf" value="tok123">/);
+  assert.match(html, /<a class="logo" href="\/"><svg role="img" aria-label="Quantum Levers"/);
+  assert.ok(!html.includes('class="section"'), 'no section name on the company page');
   assert.ok(!html.includes('/signin/web'));
   assert.equal(r.headers['cache-control'], 'no-store');
   assert.match(r.headers['content-security-policy'], /form-action 'self'/);

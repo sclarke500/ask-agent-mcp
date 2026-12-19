@@ -23,7 +23,7 @@ export function dashboard({ projects, who, me, now }) {
     const others = p.members.map((id) => who.get(id)).filter((x) => x?.kind === "person" && x.id !== me.id);
     const todo = p.waiting.length;
     const tags = [
-      todo && `<span class="tag strong">${todo} to do</span>`,
+      todo && `<span class="tag strong pop">${todo} to do</span>`,
       p.blocked && `<span class="tag">${p.blocked} blocked</span>`,
     ].filter(Boolean).join(" ");
     const first = p.waiting[0];

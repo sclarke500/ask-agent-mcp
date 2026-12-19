@@ -32,38 +32,63 @@ const rand = (n = 32) => randomBytes(n).toString("base64url");
 // Where Quarkboard's own pages live on the site. The account, sign-in and privacy pages are at the root.
 export const QB = "/quarkboard";
 // Tab and home-screen icons, for the <head> of every page. The files are served by site/.
-// Quarkboard's own pages carry its icon; the company, account and sign-in pages carry the company's.
-export const iconLinks = (company = true) => {
-  const pre = company ? "" : "qb-";
-  return `<link rel="icon" href="/assets/${pre}favicon.svg" type="image/svg+xml"><link rel="icon" href="${company ? "/favicon.ico" : "/assets/qb-favicon.ico"}" sizes="32x32"><link rel="apple-touch-icon" href="/assets/${pre}apple-touch-icon.png">`;
-};
-// A one-colour logo file, ready to sit in a page and take its text colour.
-const inlineLogo = (file, label) =>
-  readFileSync(fileURLToPath(new URL(`../site/assets/${file}`, import.meta.url)), "utf8")
-    .replace(/<svg([^>]*?)\swidth="[^"]*"\sheight="[^"]*"/, "<svg$1")
-    .replace("<svg", `<svg role="img" aria-label="${label}"`);
-const QB_LOGO = inlineLogo("qb-quiet-oneline.svg", "Quarkboard");
-const QB_BY = inlineLogo("qb-endorsement.svg", "Quarkboard by Quantum Levers");
+export const ICON_LINKS = `<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">`;
+// The company's one-colour logo, put into the page itself so it takes the page's text colour.
+const QL_LOGO = readFileSync(fileURLToPath(new URL("../site/assets/quiet-oneline.svg", import.meta.url)), "utf8")
+  .replace(/<svg([^>]*?)\swidth="[^"]*"\sheight="[^"]*"/, "<svg$1")
+  .replace("<svg", '<svg role="img" aria-label="Quantum Levers"');
+
+// The site's one theme: its colours, in light and dark, and the header and footer every page carries.
+export const THEME_CSS = `
+:root{color-scheme:light dark;--bg:#fdedcb;--card:#fffaec;--ink:#041c34;--soft:#55606f;--line:#041c34;--pop:#e42c2c;--on-pop:#fff;--teal:#0b86a3;--gold:#ecac24;--on-ink:#fff8e6}
+@media(prefers-color-scheme:dark){:root{--bg:#001e41;--card:#062a55;--ink:#f6ebc8;--soft:#a9b8cf;--line:#f6ebc8;--pop:#ecac24;--on-pop:#001e41;--teal:#16aec8;--on-ink:#001e41}}
+:root{--hair:color-mix(in srgb,var(--ink) 18%,transparent);--wash:color-mix(in srgb,var(--ink) 7%,transparent)}
+*{box-sizing:border-box}
+header.top{background:var(--card);border-bottom:2px solid var(--line)}
+header.top .in{max-width:64rem;margin:0 auto;padding:.55rem 1.25rem;display:flex;align-items:center;gap:.9rem}
+header.top .logo{display:block;color:var(--ink)}header.top .logo svg{display:block;height:2rem;width:auto}
+header.top .sep{width:2px;height:1.5rem;background:var(--hair)}
+header.top .section{padding:.25rem .7rem;border-radius:8px;background:var(--wash);color:var(--ink);font-size:1.1rem;font-weight:600;letter-spacing:.01em;text-decoration:none}
+header.top .section:hover{background:var(--hair)}
+header.top nav{margin-left:auto;display:flex;align-items:center;gap:1rem;font-size:.9rem}header.top nav a{color:var(--ink)}header.top form{margin:0}
+header.top .me{display:flex;align-items:center;gap:.4rem;text-decoration:none}
+header.top .who{display:inline-block;width:1.8rem;height:1.8rem;line-height:1.8rem;border-radius:50%;background:var(--gold);color:#041c34;text-align:center;font-size:.75rem;font-weight:700}
+header.top button.link{display:inline;width:auto;margin:0;padding:0;border:0;background:none;color:var(--ink);font:inherit;text-decoration:underline;cursor:pointer;white-space:nowrap}
+header.top a.signin{padding:.3rem .9rem;border:2px solid var(--line);border-radius:999px;background:var(--ink);color:var(--on-ink);font-weight:600;text-decoration:none}
+footer.foot{max-width:64rem;margin:2.5rem auto 2rem;padding:0 1.25rem;display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;color:var(--soft);font-size:.85rem}footer.foot a{color:inherit}
+@media(max-width:36rem){header.top .name,header.top nav>a:not(.me):not(.signin){display:none}header.top .logo svg{height:1.5rem}header.top .section{font-size:1rem;padding:.2rem .5rem}header.top .in{gap:.55rem;padding:.55rem .9rem}header.top nav{gap:.6rem}}
+`;
+
+// The header on every page: the company logo, the section the page belongs to (as "Quantum Levers | Quarkboard"),
+// and on the right who is signed in.
+// user: the signed-in session ({ me, csrf }), or null. section: true on Quarkboard's pages.
+// signin: where the Sign in button goes when nobody is signed in; "" for no button.
+export function siteHeader({ user = null, section = false, signin = "" } = {}) {
+  const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
+  const nav = user
+    ? `${section ? "" : `<a href="${QB}">Quarkboard</a>`}
+<a class="me" href="/account" aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></a>
+<a href="/account">Account</a>
+<form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button class="link">Sign out</button></form>`
+    : signin
+      ? `<a class="signin" href="${esc(signin)}">Sign in</a>`
+      : "";
+  return `<header class="top"><div class="in"><a class="logo" href="/">${QL_LOGO}</a>${section ? `<span class="sep" aria-hidden="true"></span><a class="section" href="${QB}">Quarkboard</a>` : ""}${nav ? `<nav aria-label="Account">${nav}</nav>` : ""}</div></header>`;
+}
+export const siteFooter = (extra = "") => `<footer class="foot"><span>Quantum Levers</span><a href="/privacy">Privacy</a>${extra}</footer>`;
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 
-// user: the signed-in session ({ me, csrf }), taken from res.locals.user unless given. With it the page gets the site header:
-// the name on the left, and on the right who is signed in, Settings and Sign out.
-// full: a page-wide layout with no white sheet, for the dashboard's tiles.
-// company: a page of the account or of sign-in, not of Quarkboard: it carries the company name.
-// Signed-out pages are company pages unless told otherwise.
+// Sends a page in the site's theme, under the site header.
+// user: the signed-in session ({ me, csrf }), taken from res.locals.user unless given.
+// full: a page-wide layout with no sheet, for the project cards. wide: a wider sheet.
+// company: a page of the account or of sign-in, not of Quarkboard. Quarkboard's pages show
+// "Quarkboard" beside the logo. Signed-out pages are company pages unless told otherwise.
 export function page(res, status, title, body, { wide = false, full = false, company = null, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
   company ??= !user;
-  const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
-  const header = user
-    ? `<header class="top"><div class="in">${company ? `<a class="logo" href="/">Quantum Levers</a>` : `<a class="logo mark" href="${QB}">${QB_LOGO}</a>`}<nav aria-label="Account">${company ? `
-<a href="${QB}">Quarkboard</a>` : ""}
-<a class="me" href="/account" aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></a>
-<a href="/account">Account</a>
-<form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button class="link">Sign out</button></form></nav></div></header>`
-    : "";
+  const header = siteHeader({ user, section: !company, signin: company ? "" : `/signin/web?to=quarkboard` });
   res
     .status(status)
     .set({
@@ -74,45 +99,44 @@ export function page(res, status, title, body, { wide = false, full = false, com
       "referrer-policy": "no-referrer",
     })
     .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · ${company ? "Quantum Levers" : "Quarkboard"}</title>${iconLinks(company)}
-<style>
-body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
-main{max-width:26rem;margin:8vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
-h1{font-size:1.25rem;margin:0 0 1rem}p{margin:.75rem 0}.muted{color:#6b6a66;font-size:.9rem}
-a.btn,button{display:block;width:100%;box-sizing:border-box;margin-top:.75rem;padding:.7rem 1rem;border-radius:8px;
-border:1px solid #1c1b19;background:#1c1b19;color:#fff;font:inherit;text-align:center;text-decoration:none;cursor:pointer}
-button.quiet,a.btn.quiet{background:#fff;color:#1c1b19}
-main.wide{max-width:42rem}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid #e6e4df}
-ul{padding-left:1.1rem;margin:.5rem 0}li{margin:.35rem 0}code{background:#f1efea;padding:.1rem .35rem;border-radius:4px;font-size:.9em;word-break:break-all}
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · ${company ? "Quantum Levers" : "Quarkboard"}</title>${ICON_LINKS}
+<style>${THEME_CSS}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+main{max-width:26rem;margin:7vh auto 0;padding:2rem;background:var(--card);border:2px solid var(--line);border-radius:14px;box-shadow:5px 5px 0 var(--line)}
+h1{font-size:1.3rem;margin:0 0 1rem}p{margin:.75rem 0}.muted{color:var(--soft);font-size:.9rem}
+a.btn,button{display:block;width:100%;margin-top:.75rem;padding:.65rem 1rem;border-radius:10px;
+border:2px solid var(--line);background:var(--ink);color:var(--on-ink);font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
+button.quiet,a.btn.quiet{background:transparent;color:var(--ink)}
+a.btn:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+main.wide{max-width:44rem;margin-top:2rem}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--hair)}
+ul{padding-left:1.1rem;margin:.5rem 0}li{margin:.35rem 0}code{background:var(--wash);padding:.1rem .35rem;border-radius:4px;font-size:.9em;word-break:break-all}
 .row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}.row form{margin:0}.row .grow{flex:1;min-width:10rem}
-.row button,.row a.btn{width:auto;margin:0;padding:.4rem .8rem;font-size:.9rem}.row input{width:auto;margin:0;padding:.4rem;font-size:.9rem}
-a{color:#1c1b19}.brand a{color:inherit;text-decoration:none}
-h3{font-size:.95rem;margin:1.25rem 0 .25rem}details{border:1px solid #e6e4df;border-radius:8px;padding:.6rem .8rem;margin:.4rem 0}
-summary{cursor:pointer}.fold{background:#faf9f7}.fold details{background:#fff}.topic{margin:.75rem 0}.body{scroll-margin-top:6rem}
-ul.waiting{list-style:none;padding:0}ul.waiting li{padding:.5rem 0;margin:0;border-bottom:1px solid #e6e4df}
-ul.cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.75rem}
-.card{position:relative;display:flex;flex-direction:column;margin:0;padding:.9rem 1rem;border:1px solid #d5d2ca;border-radius:10px}.card:hover{border-color:#1c1b19}
+.row button,.row a.btn{width:auto;margin:0;padding:.35rem .8rem;font-size:.9rem}.row input{width:auto;margin:0;padding:.4rem .5rem;font-size:.9rem}
+a{color:var(--ink)}
+h3{font-size:.95rem;margin:1.25rem 0 .25rem}details{border:1px solid var(--hair);border-radius:8px;padding:.6rem .8rem;margin:.4rem 0}
+summary{cursor:pointer}.fold{background:var(--wash)}.fold details{background:var(--card)}.topic{margin:.75rem 0}.body{scroll-margin-top:6rem}
+ul.waiting{list-style:none;padding:0}ul.waiting li{padding:.5rem 0;margin:0;border-bottom:1px solid var(--hair)}
+ul.cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:1.1rem}
+.card{position:relative;display:flex;flex-direction:column;margin:0;padding:.9rem 1rem;border:2px solid var(--line);border-radius:12px;box-shadow:4px 4px 0 var(--line);transition:transform .12s,box-shadow .12s}
+.card:hover{transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--line)}.card.todo{box-shadow:4px 4px 0 var(--pop)}.card.todo:hover{box-shadow:6px 6px 0 var(--pop)}
 .card h3{margin:0;font-size:1.05rem}.card p{margin:.4rem 0 0}.card h3 a{text-decoration:none}.card h3 a::after{content:"";position:absolute;inset:0;border-radius:10px}
 .next{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.card .foot{margin-top:auto;padding-top:.75rem;display:flex;justify-content:space-between;align-items:end;gap:.5rem}
-.who{display:inline-block;width:1.8rem;height:1.8rem;line-height:1.8rem;border-radius:50%;background:#e6e4df;color:#1c1b19;text-align:center;font-size:.75rem;font-weight:600;margin-left:.2rem}
-@media(max-width:36rem){main.wide{margin:0;padding:1.25rem;border-radius:0;box-shadow:none}ul.cards{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:.5rem -1.25rem;padding:0 1.25rem .5rem;scroll-padding:1.25rem}.card{flex:0 0 82%;box-sizing:border-box;scroll-snap-align:start}}
-.tag{font-size:.75rem;padding:.1rem .45rem;border-radius:99px;border:1px solid #d5d2ca;color:#55534e;white-space:nowrap}.tag.strong{background:#1c1b19;border-color:#1c1b19;color:#fff}
+.who{display:inline-block;width:1.8rem;height:1.8rem;line-height:1.8rem;border-radius:50%;background:var(--wash);color:var(--ink);text-align:center;font-size:.75rem;font-weight:600;margin-left:.2rem}
+@media(max-width:36rem){main.wide{margin:0;padding:1.25rem;border-radius:0;box-shadow:none;border-width:0 0 2px}ul.cards{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:.5rem -1.25rem;padding:0 1.25rem .6rem;scroll-padding:1.25rem}.card{flex:0 0 82%;scroll-snap-align:start}}
+.tag{font-size:.75rem;padding:.1rem .45rem;border-radius:99px;border:1px solid var(--hair);color:var(--soft);white-space:nowrap}.tag.strong{background:var(--ink);border-color:var(--ink);color:var(--on-ink);font-weight:600}.tag.pop{background:var(--pop);border-color:var(--pop);color:var(--on-pop)}
 .body{white-space:pre-wrap;margin:.75rem 0;font-size:.95rem}
-table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;vertical-align:top;padding:.4rem .5rem;border-bottom:1px solid #e6e4df}input{width:100%;box-sizing:border-box;padding:.6rem;margin-top:.5rem;font:inherit}
+table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;vertical-align:top;padding:.4rem .5rem;border-bottom:1px solid var(--hair)}
+input{width:100%;padding:.6rem;margin-top:.5rem;font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:8px}input::placeholder{color:var(--soft)}
 .doc{margin:1rem 0;overflow-x:auto;overflow-wrap:anywhere}.doc h1{font-size:1.3rem;margin:1.5rem 0 .5rem}.doc h2{font-size:1.1rem}.doc h3{font-size:1rem}.doc table{width:auto;overflow-wrap:normal}
-pre{background:#f6f5f2;border:1px solid #e6e4df;border-radius:8px;padding:.75rem;font-size:.85rem;overflow-x:auto}pre.doc{white-space:pre-wrap}pre code{background:none;padding:0;word-break:normal}
-blockquote{margin:.75rem 0;padding-left:.9rem;border-left:3px solid #e6e4df;color:#55534e}.doc hr{border:0;border-top:1px solid #e6e4df}
-.diff ins{background:#e3f4e1;text-decoration:none}.diff del{background:#fbe4e1;text-decoration:none}
-.brand{font-weight:600;letter-spacing:.02em;color:#6b6a66;font-size:.85rem;margin:0 0 1rem}
-header.top{background:#fff;border-bottom:1px solid #e6e4df}header.top .in{max-width:64rem;margin:0 auto;padding:.6rem 1.25rem;display:flex;align-items:center;justify-content:space-between;gap:1rem}
-.logo{font-weight:700;letter-spacing:.02em;text-decoration:none}.mark svg{display:block;height:2rem;width:auto}.brand.mark svg{height:1.9rem;color:#1c1b19}
-footer.by{max-width:64rem;margin:2rem auto;padding:0 1.25rem;color:#8a8882}footer.by a{color:inherit;display:inline-block}footer.by svg{display:block;height:2.4rem;width:auto}header.top nav{display:flex;align-items:center;gap:1rem;font-size:.9rem}header.top form{margin:0}
-.me{display:flex;align-items:center;gap:.4rem;text-decoration:none}.me .who{margin:0}button.link{display:inline;width:auto;margin:0;padding:0;border:0;background:none;color:#1c1b19;font-size:.9rem;text-decoration:underline}
-header.top+main{margin-top:2rem}main.full{max-width:64rem;margin:1.5rem auto;padding:0 1.25rem;background:none;box-shadow:none;border-radius:0}
-main.full h1{font-size:1.4rem}main.full .card{background:#fff}main.full .panel{background:#fff;border:1px solid #e6e4df;border-radius:10px;padding:.25rem 1rem}main.full ul.waiting li:last-child{border-bottom:0}
+pre{background:var(--wash);border:1px solid var(--hair);border-radius:8px;padding:.75rem;font-size:.85rem;overflow-x:auto}pre.doc{white-space:pre-wrap}pre code{background:none;padding:0;word-break:normal}
+blockquote{margin:.75rem 0;padding-left:.9rem;border-left:3px solid var(--hair);color:var(--soft)}.doc hr{border:0;border-top:1px solid var(--hair)}
+.diff ins{background:color-mix(in srgb,#2e9d4f 28%,transparent);text-decoration:none}.diff del{background:color-mix(in srgb,#e42c2c 24%,transparent);text-decoration:none}
+header.top .who{margin:0}
+main.full{max-width:64rem;margin:1.75rem auto 0;padding:0 1.25rem;background:none;border:0;box-shadow:none;border-radius:0}
+main.full h1{font-size:1.5rem}main.full .card{background:var(--card)}main.full .panel{background:var(--card);border:2px solid var(--line);border-radius:12px;padding:.25rem 1rem}main.full ul.waiting li:last-child{border-bottom:0}
 main.full h2{border-top:0;padding-top:0;margin:1.75rem 0 .6rem}
-@media(max-width:36rem){header.top .name,header.top nav>a:not(.me){display:none}header.top+main.wide{margin-top:0}}
-</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : company ? `<p class="brand"><a href="/">Quantum Levers</a></p>` : `<p class="brand mark"><a href="${QB}">${QB_LOGO}</a></p>`}${body}</main>${company ? "" : `<footer class="by"><a href="/">${QB_BY}</a></footer>`}</body></html>`);
+@media(prefers-reduced-motion:reduce){.card{transition:none}}
+</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${body}</main>${siteFooter()}</body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {

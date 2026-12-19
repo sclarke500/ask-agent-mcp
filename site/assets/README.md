@@ -9,7 +9,6 @@ Copied from the hub board, `brand/quantum-levers/`:
 | `og-image.png` | `final/ql-web-icons.zip` | The card shown when the address is shared. Linked from the company page. |
 | `quiet-oneline.svg` | `final/ql-quiet-oneline.svg` | One-colour logo. Put into the page itself so it takes the text colour. |
 
-| `qb-favicon.svg`, `qb-favicon.ico`, `qb-apple-touch-icon.png`, `qb-og-image.png` | `brand/quarkboard/final/qb-web-icons.zip` | Quarkboard's own icons, linked from its pages. |
-| `qb-quiet-oneline.svg`, `qb-endorsement.svg` | `brand/quarkboard/final/` | Quarkboard's one-colour logo (page header) and "by Quantum Levers" line (page foot). Put into the page itself. |
+| `qb-favicon.svg` | `brand/quarkboard/final/favicon.svg` | Quarkboard's colour icon, on its tile on the company page. |
 
 To add a file, also add its name to `ASSETS` in `site/index.js`: only names listed there are served.
