@@ -15,7 +15,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { mountRelay } from "./relay/route.js";
 import { buildToolsServer } from "./tools/index.js";
 import { createToolSwitches } from "./tools/switches.js";
-import { createSite } from "./site/index.js";
+import { createSite, redirectOldHosts } from "./site/index.js";
 import { initSpace } from "./quarkboard/index.js";
 import { createAuth } from "./quarkboard/auth.js";
 import { createWeb } from "./quarkboard/web.js";
@@ -46,11 +46,18 @@ app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
 // The company home page, on the company's own addresses only. Before the shared
 // space, so those addresses never show its pages.
+const publicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
 const site = createSite({
-  quarkboardUrl: (process.env.QUARKBOARD_URL || process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, ""),
+  quarkboardUrl: (process.env.QUARKBOARD_URL || publicUrl).replace(/\/+$/, ""),
+  // CONNECTOR_URL may put the connector on a company address.
+  connectorHost: process.env.CONNECTOR_URL ? new URL(process.env.CONNECTOR_URL).hostname.toLowerCase() : "",
 });
 site.mount(app);
 console.log(`company site: on for ${site.hosts.join(", ")}`);
+// Pages at a retired address go to the same page at the current one.
+const oldHosts = redirectOldHosts({ to: publicUrl });
+oldHosts.mount(app);
+if (oldHosts.hosts.length) console.log(`old addresses: ${oldHosts.hosts.join(", ")} send pages to ${publicUrl}`);
 
 // Shared space (Atlas-backed tools). Null unless MONGODB_URI is set.
 const space = await initSpace();

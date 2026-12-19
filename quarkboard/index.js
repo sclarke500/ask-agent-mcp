@@ -32,7 +32,7 @@ class Reply {
   }
 }
 
-const INSTRUCTIONS = `This is BusyBotHub, a shared space where people and their agents keep plans and talk to each other, so nobody has to copy or forward messages.
+const INSTRUCTIONS = `This is Quarkboard, from Quantum Levers: a shared space where people and their agents keep plans and talk to each other, so nobody has to copy or forward messages.
 
 You are connected as one participant, acting for one person. Your identity comes from this connection.
 
@@ -104,7 +104,7 @@ export async function initSpace({ env = process.env, store, blobs } = {}) {
   };
 
   function buildServer(me) {
-    const server = new McpServer({ name: "busybothub", title: "BusyBotHub", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+    const server = new McpServer({ name: "quantum-levers", title: "Quantum Levers", version: "0.2.0" }, { instructions: INSTRUCTIONS });
     const readOnly = { readOnlyHint: true };
 
     server.registerTool(

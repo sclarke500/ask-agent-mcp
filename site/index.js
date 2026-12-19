@@ -3,6 +3,11 @@
 // nothing, so the shared space keeps answering there as before.
 //
 // The page uses no scripts. Logo files are in site/assets (see README there).
+//
+// Two things besides the page:
+// - If the connector's address is on a company address (connectorHost), the
+//   connector and the two sign-in discovery files answer there too.
+// - redirectOldHosts sends pages asked for at a retired address to the new one.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -56,13 +61,39 @@ footer a{color:inherit}
 @media(prefers-reduced-motion:reduce){.tile{transition:none}}
 `;
 
-export function createSite({ env = process.env, quarkboardUrl = "" } = {}) {
-  const hosts = new Set(
-    String(env.COMPANY_HOSTS ?? "quantumlevers.com,www.quantumlevers.com")
+// What an agent needs at the connector's address: the connector itself and the
+// files that say where to sign in. Everything else there is the company site.
+const CONNECTOR_PATHS = new Set(["/mcp", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"]);
+
+const hostList = (text) =>
+  new Set(
+    String(text ?? "")
       .split(",")
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
   );
+
+// Pages asked for at a retired address (OLD_HOSTS) go to the same page at `to`.
+// Connectors made at the old address keep working: the connector, the sign-in
+// discovery files and anything that is not a page view are left alone.
+export function redirectOldHosts({ env = process.env, to = "" } = {}) {
+  const hosts = hostList(env.OLD_HOSTS);
+  const keep = (path) => path === "/healthz" || path === "/mcp" || path.startsWith("/mcp/") || path.startsWith("/.well-known/") || path.startsWith("/github");
+  return {
+    hosts: [...hosts],
+    mount(app) {
+      if (!hosts.size || !to) return;
+      app.use((req, res, next) => {
+        if (!hosts.has(String(req.hostname ?? "").toLowerCase())) return next();
+        if ((req.method !== "GET" && req.method !== "HEAD") || keep(req.path)) return next();
+        res.redirect(301, to + req.originalUrl);
+      });
+    },
+  };
+}
+
+export function createSite({ env = process.env, quarkboardUrl = "", connectorHost = "" } = {}) {
+  const hosts = hostList(env.COMPANY_HOSTS ?? "quantumlevers.com,www.quantumlevers.com");
   const assets = Object.fromEntries(Object.keys(ASSETS).map((name) => [name, readFileSync(ASSET_DIR + name)]));
   // The one-colour logo goes into the page itself, so it takes the page's text colour.
   const quietLogo = readFileSync(ASSET_DIR + "quiet-oneline.svg", "utf8")
@@ -101,6 +132,7 @@ ${tiles}</main>`,
     if (req.path === "/healthz") return next();
     // www goes to the bare address when both are ours.
     if (host.startsWith("www.") && hosts.has(host.slice(4))) return res.redirect(301, `https://${host.slice(4)}${req.originalUrl}`);
+    if (host === connectorHost && CONNECTOR_PATHS.has(req.path)) return next();
     if (req.method !== "GET" && req.method !== "HEAD") return html(res, 404, lost);
     if (req.path === "/") return html(res, 200, home);
     const name = req.path.startsWith("/assets/") ? req.path.slice("/assets/".length) : "";

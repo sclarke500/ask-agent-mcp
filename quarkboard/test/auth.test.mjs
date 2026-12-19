@@ -5,6 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import http from 'node:http';
 import express from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { initSpace } from '../index.js';
@@ -59,7 +60,7 @@ before(async () => {
     db,
     core: space.core,
     store,
-    env: { PUBLIC_URL: BASE, GOOGLE_CLIENT_ID: 'g-id', GOOGLE_CLIENT_SECRET: 'g-secret' },
+    env: { PUBLIC_URL: BASE, GOOGLE_CLIENT_ID: 'g-id', GOOGLE_CLIENT_SECRET: 'g-secret', OLD_HOSTS: 'old.test' },
     fetch: fakeGoogle,
   });
   const app = express();
@@ -289,7 +290,7 @@ async function webSignIn(googleCode) {
   const signin = start.headers.get('location');
   const tx = new URLSearchParams(signin.split('?')[1]).get('tx');
   const pageRes = await get(signin);
-  assert.match(await pageRes.text(), /Sign in to BusyBotHub/);
+  assert.match(await pageRes.text(), /Sign in to Quarkboard/);
   const cookie = pageRes.headers.get('set-cookie').split(';')[0];
   const cb = await get(`/signin/google/callback?code=${googleCode}&state=${tx}`, cookie);
   assert.equal(cb.status, 302);
@@ -659,6 +660,56 @@ test('a bad storage key switches uploads off and is not printed', () => {
   assert.ok(!lines.join().includes('very-secret'));
 });
 
+// A request that arrives at another of the service's addresses. fetch will not send a Host of our choosing.
+const askAt = (host, path, { method = 'GET', token, body } = {}) =>
+  new Promise((resolve, reject) => {
+    const headers = { host, accept: 'application/json, text/event-stream' };
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (body) headers['content-type'] = 'application/json';
+    const req = http.request({ port: PORT, host: '127.0.0.1', path, method, headers }, (res) => {
+      let text = '';
+      res.on('data', (c) => (text += c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+
+t('the connector also answers at an old address, and signs in at the current one', async () => {
+  const prm = await askAt('old.test', '/.well-known/oauth-protected-resource/mcp');
+  assert.deepEqual(JSON.parse(prm.text), { resource: 'http://old.test/mcp', authorization_servers: [`${BASE}/`], resource_name: 'Quantum Levers' });
+  const refused = await askAt('old.test', '/mcp', { method: 'POST', body: '{}' });
+  assert.equal(refused.status, 401);
+  assert.match(refused.headers['www-authenticate'], /resource_metadata="http:\/\/old\.test\/\.well-known\/oauth-protected-resource\/mcp"/);
+
+  const ok = await askAt('old.test', '/mcp', {
+    method: 'POST',
+    token: await claudeToken(),
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name: 'whoami', arguments: {} } }),
+  });
+  assert.equal(ok.status, 200);
+  assert.match(ok.text, /steve-claude/);
+
+  // An address that is not ours is never echoed back.
+  for (const host of ['evil.test', 'old.test.evil.test', 'old.test@evil.test', 'old.test/x']) {
+    const other = JSON.parse((await askAt(host, '/.well-known/oauth-protected-resource/mcp')).text);
+    assert.equal(other.resource, `${BASE}/mcp`, host);
+  }
+});
+
+t('the connector address can be on another of the service\'s addresses than the website', async () => {
+  const split = await createAuth({
+    db, core: {}, store: {},
+    env: { PUBLIC_URL: 'https://board.example', CONNECTOR_URL: 'https://company.example/mcp', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 's' },
+  });
+  assert.equal(split.connectorUrl, 'https://company.example/mcp');
+  assert.equal(split.publicUrl, 'https://board.example');
+  await assert.rejects(
+    createAuth({ db, core: {}, store: {}, env: { PUBLIC_URL: 'https://board.example', CONNECTOR_URL: 'https://company.example/other', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 's' } }),
+    /must end in \/mcp/,
+  );
+});
+
 async function toolNames(accessToken) {
   const r = await fetch(BASE + '/mcp', {
     method: 'POST',
@@ -733,6 +784,8 @@ t('with no owner named, nobody is offered optional tools', async () => {
 });
 
 t('the local test sign-in cannot be switched on for a public address', async () => {
-  const off = await createAuth({ db, core: {}, store: {}, env: { PUBLIC_URL: 'https://example.com', SPACE_DEV_SIGNIN: '1' } });
-  assert.equal(off, null);
+  for (const url of ['https://example.com', 'https://localhost.example.com', 'https://example.localhost.com']) {
+    const off = await createAuth({ db, core: {}, store: {}, env: { PUBLIC_URL: url, SPACE_DEV_SIGNIN: '1' } });
+    assert.equal(off, null, url);
+  }
 });

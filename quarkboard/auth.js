@@ -1,4 +1,4 @@
-// Sign-in for BusyBotHub (the shared space).
+// Sign-in for Quarkboard (the shared space).
 //
 // A person adds one connector URL (<public url>/mcp) to their agent. The agent
 // is sent here, the person signs in, and that is the whole setup: the first
@@ -38,7 +38,7 @@ const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostna
 export function page(res, status, title, body, { wide = false, full = false, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
   const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
   const header = user
-    ? `<header class="top"><div class="in"><a class="logo" href="/home">BusyBotHub</a><nav aria-label="Account">
+    ? `<header class="top"><div class="in"><a class="logo" href="/home">Quarkboard</a><nav aria-label="Account">
 <a class="me" href="/settings" aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></a>
 <a href="/settings">Settings</a>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button class="link">Sign out</button></form></nav></div></header>`
@@ -53,7 +53,7 @@ export function page(res, status, title, body, { wide = false, full = false, ima
       "referrer-policy": "no-referrer",
     })
     .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · BusyBotHub</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Quarkboard</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
 main{max-width:26rem;margin:8vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
@@ -90,7 +90,7 @@ header.top+main{margin-top:2rem}main.full{max-width:64rem;margin:1.5rem auto;pad
 main.full h1{font-size:1.4rem}main.full .card{background:#fff}main.full .panel{background:#fff;border:1px solid #e6e4df;border-radius:10px;padding:.25rem 1rem}main.full ul.waiting li:last-child{border-bottom:0}
 main.full h2{border-top:0;padding-top:0;margin:1.75rem 0 .6rem}
 @media(max-width:36rem){header.top .name,header.top nav>a:not(.me){display:none}header.top+main.wide{margin-top:0}}
-</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : `<p class="brand"><a href="/">BusyBotHub</a></p>`}${body}</main></body></html>`);
+</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : `<p class="brand"><a href="/">Quarkboard</a></p>`}${body}</main></body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {
@@ -245,7 +245,7 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
   // Starts a sign-in to the website itself.
   router.get("/signin/web", async (_req, res) => {
     const tx = rand();
-    await txs.insertOne({ _id: tx, web: true, clientName: "the BusyBotHub website", createdAt: new Date(now()) });
+    await txs.insertOne({ _id: tx, web: true, clientName: "the Quarkboard website", createdAt: new Date(now()) });
     res.redirect(302, `/signin?tx=${tx}`);
   });
   const cookieOf = (req) => /(?:^|;\s*)acl_signin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "";
@@ -278,9 +278,9 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
       200,
       "Sign in",
       (tx.web
-        ? `<h1>Sign in to BusyBotHub</h1><p>See your projects, invites and connected agents. If you are new, this creates your account.</p>`
-        : `<h1>Connect ${esc(tx.clientName)} to BusyBotHub</h1>
-<p>Sign in so ${esc(tx.clientName)} can read and post in your BusyBotHub projects on your behalf. If you are new, this creates your account.</p>`) +
+        ? `<h1>Sign in to Quarkboard</h1><p>See your projects, invites and connected agents. If you are new, this creates your account.</p>`
+        : `<h1>Connect ${esc(tx.clientName)} to Quarkboard</h1>
+<p>Sign in so ${esc(tx.clientName)} can read and post in your Quarkboard projects on your behalf. If you are new, this creates your account.</p>`) +
         `
 ${google ? `<a class="btn" href="/signin/google?${q}">Continue with Google</a>` : ""}
 ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx" value="${esc(tx._id)}">
@@ -375,7 +375,7 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
       "Allow access",
       `<h1>Let ${esc(tx.clientName)} act for you?</h1>
 <p>Signed in as <strong>${esc(person.name)}</strong> (${esc(person.email)}).</p>
-<p>${esc(tx.clientName)} will be able to read your BusyBotHub projects and post in them on your behalf. It cannot see anything else of yours.</p>
+<p>${esc(tx.clientName)} will be able to read your Quarkboard projects and post in them on your behalf. It cannot see anything else of yours.</p>
 <p class="muted">You will be sent back to ${esc(host)}. Only continue if you just started connecting an agent yourself.</p>
 <form method="post" action="/signin/consent"><input type="hidden" name="tx" value="${esc(tx._id)}">
 <button name="action" value="allow">Allow</button><button class="quiet" name="action" value="cancel">Cancel</button></form>`,
@@ -413,12 +413,41 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     res.redirect(302, back.href);
   });
 
-  const resourceUrl = new URL(`${publicUrl}/mcp`);
+  // The connector address agents are told to add. It may be on another of this
+  // service's addresses than the website (CONNECTOR_URL), and the connector also
+  // answers on the website's own address and on any in OLD_HOSTS, so a
+  // connection made at an older address keeps working. All of them sign in here.
+  const resourceUrl = new URL(env.CONNECTOR_URL || `${publicUrl}/mcp`);
+  if (resourceUrl.pathname !== "/mcp") throw new Error("CONNECTOR_URL must end in /mcp");
+  const issuerUrl = new URL(publicUrl);
+  const connectorHosts = new Set(
+    [resourceUrl.hostname, issuerUrl.hostname, ...String(env.OLD_HOSTS ?? "").split(",")].map((h) => h.trim().toLowerCase()).filter(Boolean),
+  );
+  // The connector's address as this request reached it, if that is one of ours.
+  const resourceFor = (req) => {
+    const host = String(req.headers.host ?? "").toLowerCase();
+    if (!/^[a-z0-9.-]+(:\d+)?$/.test(host) || !connectorHosts.has(host.replace(/:\d+$/, ""))) return resourceUrl;
+    return new URL(`${issuerUrl.protocol}//${host}/mcp`);
+  };
+  const bearers = new Map();
+  const bearer = (req, res, next) => {
+    const resource = resourceFor(req).href;
+    if (!bearers.has(resource)) {
+      bearers.set(resource, requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(new URL(resource)) }));
+    }
+    return bearers.get(resource)(req, res, next);
+  };
+  // Tells an agent where to sign in for the connector address it used.
+  const resourceMetadata = (req, res) =>
+    res
+      .set({ "access-control-allow-origin": "*", "cache-control": "no-store" })
+      .json({ resource: resourceFor(req).href, authorization_servers: [issuerUrl.href], resource_name: "Quantum Levers" });
+
   const oauth = mcpAuthRouter({
     provider,
-    issuerUrl: new URL(publicUrl),
+    issuerUrl,
     resourceServerUrl: resourceUrl,
-    resourceName: "BusyBotHub",
+    resourceName: "Quantum Levers",
   });
 
   console.log(`sign-in: on (${[google && "google", dev && "local test"].filter(Boolean).join(", ")}) connector URL ${resourceUrl.href}`);
@@ -429,10 +458,11 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     connectorUrl: resourceUrl.href,
     secureCookies: publicUrl.startsWith("https:"),
     mount(app) {
+      app.get("/.well-known/oauth-protected-resource/mcp", resourceMetadata);
       app.use(oauth);
       app.use(router);
     },
-    bearer: requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl) }),
+    bearer,
     async participantFor(authInfo) {
       const id = authInfo?.extra?.participantId;
       return id ? ((await store.participantsByIds([id]))[0] ?? null) : null;
