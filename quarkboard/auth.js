@@ -419,37 +419,10 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     res.redirect(302, back.href);
   });
 
-  // The connector address agents are told to add. The connector also answers on
-  // any address in OLD_HOSTS, so a connection made at an older address keeps
-  // working. All of them sign in here.
   const resourceUrl = new URL(`${publicUrl}/mcp`);
-  const issuerUrl = new URL(publicUrl);
-  const connectorHosts = new Set(
-    [resourceUrl.hostname, issuerUrl.hostname, ...String(env.OLD_HOSTS ?? "").split(",")].map((h) => h.trim().toLowerCase()).filter(Boolean),
-  );
-  // The connector's address as this request reached it, if that is one of ours.
-  const resourceFor = (req) => {
-    const host = String(req.headers.host ?? "").toLowerCase();
-    if (!/^[a-z0-9.-]+(:\d+)?$/.test(host) || !connectorHosts.has(host.replace(/:\d+$/, ""))) return resourceUrl;
-    return new URL(`${issuerUrl.protocol}//${host}/mcp`);
-  };
-  const bearers = new Map();
-  const bearer = (req, res, next) => {
-    const resource = resourceFor(req).href;
-    if (!bearers.has(resource)) {
-      bearers.set(resource, requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(new URL(resource)) }));
-    }
-    return bearers.get(resource)(req, res, next);
-  };
-  // Tells an agent where to sign in for the connector address it used.
-  const resourceMetadata = (req, res) =>
-    res
-      .set({ "access-control-allow-origin": "*", "cache-control": "no-store" })
-      .json({ resource: resourceFor(req).href, authorization_servers: [issuerUrl.href], resource_name: "Quantum Levers" });
-
   const oauth = mcpAuthRouter({
     provider,
-    issuerUrl,
+    issuerUrl: new URL(publicUrl),
     resourceServerUrl: resourceUrl,
     resourceName: "Quantum Levers",
   });
@@ -462,11 +435,10 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     connectorUrl: resourceUrl.href,
     secureCookies: publicUrl.startsWith("https:"),
     mount(app) {
-      app.get("/.well-known/oauth-protected-resource/mcp", resourceMetadata);
       app.use(oauth);
       app.use(router);
     },
-    bearer,
+    bearer: requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl) }),
     async participantFor(authInfo) {
       const id = authInfo?.extra?.participantId;
       return id ? ((await store.participantsByIds([id]))[0] ?? null) : null;

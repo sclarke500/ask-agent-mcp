@@ -3,7 +3,7 @@
 //   tools/        ask-agent (third-party models through OpenRouter) and market
 //                 quotes (Finnhub, Bank of Canada, ECB)
 //   quarkboard/   the shared space: its MCP tools, sign-in and website
-//   site/         the Quantum Levers home page, and redirects from older addresses
+//   site/         the Quantum Levers home page
 //   relay/        the wake relay
 //
 // The OpenRouter and Finnhub keys live ONLY here (env vars). The owner connects
@@ -44,12 +44,10 @@ app.use(express.json({ limit: "2mb" }));
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
-// The company home page at "/", and the redirects from older addresses and
-// paths. Before everything else, so an old page address never reaches a page.
+// The company home page at "/".
 const publicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
 const site = createSite({ publicUrl });
 site.mount(app);
-if (site.oldHosts.length) console.log(`old addresses: ${site.oldHosts.join(", ")} send pages to ${publicUrl}`);
 
 // Shared space (Atlas-backed tools). Null unless MONGODB_URI is set.
 const space = await initSpace();
