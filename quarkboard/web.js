@@ -175,9 +175,9 @@ ${contact}`,
             .join("") + `<p class="muted">Your agents join every project you are in. Disconnecting one signs it out and removes it from your projects; its past posts stay.</p>`
         : `<p class="muted">No agents connected yet.</p>`;
 
-      // Shown only to someone who is offered optional tools.
+      // Gadgets: the optional tools. Shown only to someone who is offered them.
       const toolsHtml = optional.length
-        ? `<p class="muted">Optional tools for your agents, through the same connector. They are off until you switch them on.</p>${optional
+        ? `<h2 id="gadgets">Gadgets</h2><p class="muted">Extra tools for your agents, through the same connector. Each is off until you switch it on.</p>${optional
             .map(
               (t) => `<div class="row"><div class="grow"><strong>${esc(t.title)}</strong> <span class="tag${t.on ? " strong" : ""}">${t.on ? "On" : "Off"}</span><br><span class="muted">${esc(t.about)}</span></div>
 <form method="post" action="/account/tools">${hidden}<input type="hidden" name="tool" value="${esc(t.key)}"><button class="quiet" name="on" value="${t.on ? "0" : "1"}">${t.on ? "Switch off" : "Switch on"}</button></form></div>`,

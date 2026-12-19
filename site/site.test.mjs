@@ -44,6 +44,10 @@ test('signed in, the front page shows the name, the account and sign out', async
   assert.match(html, /<a class="logo" href="\/"><svg role="img" aria-label="Quantum Levers"/);
   assert.ok(!html.includes('class="section"'), 'no section name on the company page');
   assert.ok(!html.includes('/signin/web'));
+  // Signed in it is the logo beside the ways in, with no explainer.
+  assert.match(html, /<a class="chan" href="\/quarkboard">/);
+  assert.match(html, /<a class="chan" href="\/account#gadgets">/);
+  assert.ok(!html.includes('class="about'));
   assert.equal(r.headers['cache-control'], 'no-store');
   assert.match(r.headers['content-security-policy'], /form-action 'self'/);
   // A failed lookup shows the signed-out page.
@@ -57,7 +61,11 @@ test('the front page is the company page, with sign in and a link to Quarkboard,
   assert.equal(r.status, 200);
   const html = r.body.toString();
   assert.match(html, /<title>Quantum Levers<\/title>/);
-  assert.match(html, /class="tile" href="\/quarkboard"/);
+  // Signed out it is the welcome page: what Quarkboard and Gadgets are, and no way in but signing in.
+  assert.match(html, /<section class="about" id="quarkboard">[\s\S]*<h2>Quarkboard<\/h2>/);
+  assert.match(html, /<section class="about alt" id="gadgets">[\s\S]*<h2>Gadgets<\/h2>/);
+  assert.match(html, /<a class="cta" href="\/signin\/web">Sign in<\/a>/);
+  assert.ok(!html.includes('class="chan"'));
   assert.match(html, /<a class="signin" href="\/signin\/web">Sign in<\/a>/);
   assert.ok(!html.includes('href="/account"'), 'no account link until signed in');
   assert.ok(!/<script/i.test(html));

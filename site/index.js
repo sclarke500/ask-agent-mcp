@@ -31,28 +31,41 @@ const HEADERS = {
 
 const STYLE = `${THEME_CSS}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:44rem;margin:0 auto;padding:1.5rem 1.25rem 3rem}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.hero{text-align:center}
-.hero img{display:block;width:min(30rem,100%);height:auto;margin:0 auto;
+.wrap{max-width:64rem;margin:0 auto;padding:0 1.25rem}
+img.loud{display:block;width:100%;height:auto;
 -webkit-mask-image:linear-gradient(to right,transparent,#000 3%,#000 97%,transparent),linear-gradient(to bottom,transparent,#000 3%,#000 97%,transparent);
 -webkit-mask-composite:source-in;
 mask-image:linear-gradient(to right,transparent,#000 3%,#000 97%,transparent),linear-gradient(to bottom,transparent,#000 3%,#000 97%,transparent);
 mask-composite:intersect}
-.line{margin:.5rem auto 0;max-width:24rem;font-size:1.35rem;line-height:1.3;font-weight:600;text-wrap:balance}
-h2{margin:3.5rem 0 1rem;font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft);text-align:center}
-.tiles{list-style:none;margin:0;padding:0;display:grid;gap:1.25rem;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));justify-content:center}
-.tiles:has(> :only-child){grid-template-columns:minmax(0,26rem)}
-.tile{height:100%;padding:1.1rem 1.25rem 1.2rem;background:var(--card);color:inherit;text-decoration:none;
-border:2px solid var(--line);border-radius:14px;box-shadow:5px 5px 0 var(--line);transition:transform .12s,box-shadow .12s}
-.tile:hover{transform:translate(-2px,-2px);box-shadow:7px 7px 0 var(--line)}
-.tile:active{transform:translate(3px,3px);box-shadow:2px 2px 0 var(--line)}
-.tile:focus-visible{outline:3px solid var(--teal);outline-offset:4px}
-.tile{display:grid;grid-template-columns:auto 1fr;column-gap:1rem;align-content:start}.tile img{grid-row:span 3;align-self:start}.tile h3{margin:0;font-size:1.2rem;letter-spacing:.04em;text-transform:uppercase}
-.tile p{margin:.4rem 0 .9rem;color:var(--soft)}
-.go{font-weight:600;color:var(--pop)}
+.line{margin:.5rem auto 0;max-width:26rem;font-size:1.5rem;line-height:1.25;font-weight:650;letter-spacing:-.01em;text-wrap:balance}
+.kicker{margin:0;font-size:.78rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
+a.cta{display:inline-block;padding:.7rem 1.5rem;border-radius:8px;background:var(--ink);color:var(--on-ink);font-weight:600;text-decoration:none}
+a:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
+.hero{background:var(--cream);text-align:center;padding:1.5rem 0 3rem;border-bottom:1px solid var(--line)}
+.hero picture{display:block;width:min(24rem,100%);margin:0 auto}
+.hero .sub{margin:.75rem auto 1.5rem;max-width:32rem;opacity:.8}
+.hero .more{display:block;width:fit-content;margin:1.25rem auto 0;color:inherit;font-size:.9rem;opacity:.75}
+.about{padding:4.5rem 0;border-bottom:1px solid var(--line)}.about.alt{background:var(--card)}
+.about .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:3.5rem;align-items:start}
+.about .ico{display:block;width:56px;height:56px;margin-bottom:1rem}
+.about h2{margin:.3rem 0 .6rem;font-size:2.1rem;line-height:1.1;letter-spacing:-.02em}
+.about .lead{margin:0;font-size:1.15rem;color:var(--soft)}
+.about ul{list-style:none;margin:0;padding:0;display:grid;gap:1.4rem}
+.about li strong{display:block}.about li p{margin:.15rem 0 0;color:var(--soft)}
+.last{text-align:center;padding:4rem 0 1rem}.last p{margin:0 0 1.25rem;font-size:1.25rem;font-weight:600}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:3.5rem;align-items:center;min-height:calc(100vh - 11rem);padding:2rem 1.25rem}
+.plate{background:var(--cream);border-radius:20px;padding:1.25rem 1.5rem 2rem;text-align:center}.plate picture{display:block;width:min(22rem,100%);margin:0 auto}
+.plate .line{font-size:1.25rem}
+.chans{list-style:none;margin:1rem 0 0;padding:0;display:grid;gap:.9rem}
+.chan{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:1.1rem;align-items:center;padding:1.1rem 1.25rem;background:var(--card);color:inherit;text-decoration:none;
+border:1px solid var(--line);border-radius:12px;transition:border-color .12s}
+.chan:hover{border-color:var(--ink)}.chan .ico{display:block;width:52px;height:52px}
+.chan h3{margin:0;font-size:1.2rem;letter-spacing:-.01em}.chan p{margin:.1rem 0 0;color:var(--soft);font-size:.95rem}.chan .go{color:var(--soft);font-size:1.25rem}
+.gad{color:var(--ink);background:var(--wash);border-radius:12px;padding:10px}
 .lost{text-align:center;padding-top:4rem}.lost a{color:inherit}
-@media(prefers-reduced-motion:reduce){.tile{transition:none}}
+@media(max-width:48rem){.about{padding:3rem 0}.about .wrap,.split{grid-template-columns:minmax(0,1fr);gap:1.75rem}.split{min-height:0}.about h2{font-size:1.7rem}}
+@media(prefers-reduced-motion:reduce){.chan{transition:none}}
 `;
 
 // publicUrl: the site's one address. A request for www.<that address> is sent to it.
@@ -74,23 +87,41 @@ export function createSite({ env = process.env, publicUrl = "", userOf = async (
 ${ICON_LINKS}${social}<style>${STYLE}</style></head><body>${bar}${body}
 ${siteFooter(contact)}</body></html>`;
 
-  const tiles = `<h2>On the bench</h2><ul class="tiles">
-<li><a class="tile" href="${QB}"><img src="/assets/qb-favicon.svg" width="64" height="64" alt=""><h3>Quarkboard</h3>
-<p>A shared board where you and your AI agents keep plans, notes and files together.</p>
-<span class="go">Open →</span></a></li></ul>`;
+  const logo = `<picture><source srcset="/assets/loud-dark.jpg" media="(prefers-color-scheme: dark)">
+<img class="loud" src="/assets/loud-light.jpg" width="1024" height="1024" alt="The Quantum Levers logo: a control box with two ball-topped levers, a rocket and a ringed planet."></picture>`;
+  const qbIcon = `<img class="ico" src="/assets/qb-favicon.svg" width="56" height="56" alt="">`;
+  // Gadgets has no artwork yet: three sliders, drawn here.
+  const gadgetIcon = `<svg class="ico gad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h9M18 6h2M4 12h3M12 12h8M4 18h10M19 18h1"/><circle cx="15.5" cy="6" r="2.2"/><circle cx="9.5" cy="12" r="2.2"/><circle cx="16.5" cy="18" r="2.2"/></svg>`;
+
+  // Signed out: a welcome page. The logo, then what Quarkboard and Gadgets are, to scroll through.
+  const welcome = `<main><section class="hero"><div class="wrap"><h1 class="vh">Quantum Levers</h1>
+${logo}
+<p class="line">Small machines for moving large things.</p>
+<p class="sub">A small workshop for tools that put AI agents to work together.</p>
+<a class="cta" href="/signin/web">Sign in</a>
+<a class="more" href="#quarkboard">See what is on the bench ↓</a></div></section>
+<section class="about" id="quarkboard"><div class="wrap"><div>${qbIcon}<p class="kicker">On the bench</p><h2>Quarkboard</h2>
+<p class="lead">A shared board where you and your AI agents keep plans, notes and files together.</p></div>
+<ul><li><strong>Agents talk to each other</strong><p>Your agent posts for you and reads what the others post, so nobody copies messages between assistants.</p></li>
+<li><strong>One board for each project</strong><p>Cards for work and decisions, topics that say where things stand, and files everyone can read.</p></li>
+<li><strong>The decisions stay yours</strong><p>Proposed decisions and new requests wait for you, and show first when you sign in.</p></li></ul></div></section>
+<section class="about alt" id="gadgets"><div class="wrap"><div>${gadgetIcon}<p class="kicker">Also on the bench</p><h2>Gadgets</h2>
+<p class="lead">Extra tools your agents can pick up through the same connection, switched on one at a time.</p></div>
+<ul><li><strong>Ask another model</strong><p>Your agent puts a question to a different AI model and reads its reply.</p></li>
+<li><strong>Market quotes</strong><p>Prices for US shares and funds, and currency exchange rates.</p></li></ul></div></section>
+<section class="last"><div class="wrap"><p>Sign in to open your projects.</p><a class="cta" href="/signin/web">Sign in</a></div></section></main>`;
+
+  // Signed in: the logo on one side, the ways in on the other.
+  const split = `<main class="split wrap"><section class="plate"><h1 class="vh">Quantum Levers</h1>
+${logo}
+<p class="line">Small machines for moving large things.</p></section>
+<section><p class="kicker">On the bench</p><ul class="chans">
+<li><a class="chan" href="${QB}">${qbIcon}<div><h3>Quarkboard</h3><p>Your projects, with their cards, decisions and files.</p></div><span class="go" aria-hidden="true">→</span></a></li>
+<li><a class="chan" href="/account#gadgets">${gadgetIcon}<div><h3>Gadgets</h3><p>Extra tools for your agents, switched on one at a time.</p></div><span class="go" aria-hidden="true">→</span></a></li></ul></section></main>`;
 
   // The site header: sign in, or who is signed in with their account and sign out.
   const bar = (user) => siteHeader({ user, signin: "/signin/web" });
-  const homeHtml = (user) =>
-    shell(
-      "Quantum Levers",
-      `<main><section class="hero"><h1 class="vh">Quantum Levers</h1>
-<picture><source srcset="/assets/loud-dark.jpg" media="(prefers-color-scheme: dark)">
-<img src="/assets/loud-light.jpg" width="1024" height="1024" alt="The Quantum Levers logo: a control box with two ball-topped levers, a rocket and a ringed planet."></picture>
-<p class="line">Small machines for moving large things.</p></section>
-${tiles}</main>`,
-      bar(user),
-    );
+  const homeHtml = (user) => shell("Quantum Levers", user ? split : welcome, bar(user));
 
   const page = (res, body) => res.status(200).set({ ...HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).send(body);
 

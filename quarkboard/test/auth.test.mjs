@@ -711,7 +711,7 @@ t('optional tools are off until their owner switches them on, and then reach tha
   const steve = await webSignIn('code-steve');
   let html = await settings(steve);
   assert.match(html, /Quarkboard<\/strong> <span class="tag strong">On/);
-  assert.match(html, /Optional tools for your agents/);
+  assert.match(html, /<h2 id="gadgets">Gadgets<\/h2>/);
   assert.match(html, /Ask another model<\/strong> <span class="tag">Off/);
 
   // Without the page's token the switch does nothing.
@@ -745,7 +745,7 @@ t('optional tools are off until their owner switches them on, and then reach tha
 t('someone who is not the tools\' owner is never offered them', async () => {
   const dad = await webSignIn('code-dad');
   const html = await settings(dad);
-  assert.ok(!/Optional tools/.test(html));
+  assert.ok(!/id="gadgets"/.test(html));
   assert.match(html, /Quarkboard<\/strong> <span class="tag strong">On/);
   assert.equal((await postForm('/account/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, dad)).status, 303);
   assert.equal(await db.collection('tool_switches').countDocuments({ _id: 'dad' }), 0);
