@@ -1,11 +1,9 @@
 // The shared space: MCP tools over the store in Atlas. It is off unless
 // MONGODB_URI is set, so the rest of the server runs unchanged without it.
 //
-// Each participant (a person or one of their agents) has their own connector
-// URL: /mcp/<their token>. The token says who is calling; nothing in a tool
-// argument or a post can change that. Only a hash of the token is stored.
+// Who is calling comes from the signed-in connection (auth.js); nothing in a
+// tool argument or a post can change that.
 
-import { createHash } from "node:crypto";
 import { createTwoFilesPatch } from "diff";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -14,7 +12,6 @@ import { CARD_STATUSES, STAGES, TOPIC_STATUSES } from "./board.mjs";
 import { createMongoStore } from "./mongo-store.mjs";
 import { createGcs } from "./gcs.js";
 
-export const hashToken = (token) => createHash("sha256").update(String(token)).digest("hex");
 
 // The lines that differ between two texts, in the usual unified form.
 export function textDiff(before, after, from, to) {
@@ -735,7 +732,6 @@ export async function initSpace({ env = process.env, store, blobs } = {}) {
     core: space,
     blobs,
     db,
-    resolve: async (token) => (token ? store.participantByTokenHash(hashToken(token)) : null),
     buildServer,
     store,
   };

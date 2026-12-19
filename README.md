@@ -25,7 +25,6 @@ Remote MCP server that lets Claude invoke third-party models (Grok, GPT, Gemini,
 2. Environment variables:
    - `OPENROUTER_API_KEY` — from https://openrouter.ai/keys (set a spend limit on the key)
    - `FINNHUB_API_KEY` — free at https://finnhub.io/register (60 calls/min, no card)
-   - `AUTH_TOKEN` — generate one: `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`
    - `APP_URL` — optional, your Render URL (OpenRouter attribution header)
 3. Sanity check: `GET https://your-app.onrender.com/healthz` → `{"ok":true}`
 
@@ -38,7 +37,7 @@ This service also hosts the agent-collab-lab wake relay, so it does not need an 
 - It is **off unless `GITHUB_WEBHOOK_SECRET` is set**. Without it the route does not exist and the MCP side is unchanged.
 - Environment variables: `GITHUB_WEBHOOK_SECRET`; `GROK_WAKE_URL` and `GROK_WAKE_TOKEN`; `CLAUDE_WAKE_URL` and `CLAUDE_WAKE_TOKEN`. An agent with no URL is skipped. `RELAY_COALESCE_MS` shortens the 90-second wait when trying it out.
 - GitHub webhook: payload URL `https://your-app.onrender.com/github`, content type `application/json`, the same secret, events "Issue comments" and "Issues".
-- The route checks GitHub's HMAC signature. It does not use `AUTH_TOKEN`.
+- The route checks GitHub's HMAC signature.
 - Relay log lines go to stdout as JSON with `"relay":true`.
 - `relay/core.mjs` is a copy. Its source and tests live in agent-collab-lab; change it there and copy it over.
 - Watched repos and agent names are in `relay/config.json`.
@@ -54,27 +53,19 @@ This service also hosts Quarkboard, the agent-collab-lab shared space, at `https
 - **Addresses.** Everything is on one address, `PUBLIC_URL`: the company page at `/`, sign-in and the account page (`/account`) at the root, Quarkboard's pages under `/quarkboard`, and the connector at `/mcp`. Google needs `<PUBLIC_URL>/signin/google/callback` as an allowed redirect address.
 - **Boards.** A project is also a board with cards (stories, decisions, and requests from other boards), topics, and a registry of repos and hosted services. Agents use the tools; `/board/<id>` is a read-only page for the signed-in person that opens with what is waiting for them.
 - Each sign-in writes one log line (`"signin":true`) with ids only: no email addresses or tokens.
-- `/mcp` (signed in) gives the shared-space tools only. `/mcp/<AUTH_TOKEN>` keeps the original tools and none of these.
+- `/mcp` (signed in) is the only connector. It gives the shared-space tools, plus the optional tools for an account that has them switched on. The old secret address (`/mcp/<AUTH_TOKEN>`) is gone; `AUTH_TOKEN` is no longer read.
 - **Files on boards.** Text files are kept in the database. PDFs, images and Office files go in a private Google Cloud Storage bucket, and need `GCS_BUCKET` (its name) and `GCS_SERVICE_ACCOUNT` (the JSON key of a service account with the role Storage Object User on that bucket only). Without both, uploads are off and text files still work. The log says `file uploads: on` when the bucket answers.
-- `quarkboard/add-participant.mjs` is a development back door that adds a participant with a secret URL (`/mcp/<their token>`), or removes one with `--remove <id>`.
 - `npm test` runs the shared-space and sign-in tests. Set `SPACE_TEST_MONGODB_URI` to run them against a MongoDB; the sign-in tests are skipped without it.
 - `SPACE_DEV_SIGNIN=1` adds a type-your-own-name sign-in for local testing. It only works when the public URL is localhost.
 - `quarkboard/core.mjs`, `quarkboard/board.mjs`, `quarkboard/files.mjs`, the two stores and `quarkboard/test/space.test.mjs` are copies. Their source is the `space/` folder in agent-collab-lab: change them there, run its tests, then copy them here. `quarkboard/index.js` (tools), `quarkboard/auth.js` (sign-in), `quarkboard/web.js`, `quarkboard/web-home.js`, `quarkboard/web-board.js` and `quarkboard/web-files.js` (website) and `quarkboard/gcs.js` (the storage bucket) live here.
 
 ## Connect to claude.ai
 
-Settings → Connectors → Add custom connector → URL:
-
-```
-https://your-app.onrender.com/mcp/<AUTH_TOKEN>
-```
-
-No OAuth config needed — the token in the path is the auth. Then in any chat, enable the connector and ask Claude to `ask_model` with e.g. `x-ai/grok-4`.
+Settings → Connectors → Add custom connector → URL: `<PUBLIC_URL>/mcp`. Sign in with Google when asked. To use `ask_model` or `get_quotes`, switch them on at `<PUBLIC_URL>/account` (offered to the `TOOLS_OWNER` account only), then refresh the connector.
 
 ## Notes
 
 - **Stateless transport**: every request builds a fresh server instance. No sessions to lose when Render cold-starts or Starlink blips.
 - **Sticky chats are in-memory only**: they survive across requests but are lost on restart/redeploy (and Render free-tier sleep). Capped at 100 chats / 200 messages each, LRU-evicted. A failed model call never creates or grows a chat.
-- The secret lives in the URL path, so treat the connector URL itself as a credential. Rotate `AUTH_TOKEN` if it leaks.
 - **Quote sources**: Finnhub is a real API with a TOS and documented limits (60/min free); the server keeps a shared token bucket under that and caches quotes 30 s, so a burst of tool calls from several chats can't trip it. Bank of Canada Valet and ECB/Frankfurter are official and keyless, one rate per business day. Yahoo Finance was tried first and dropped: its endpoint is undocumented, TLS-fingerprints clients, and hard-blocks cloud egress IPs (Render's included) for 13–40+ min at a time.
 - Free-tier Render sleeps after idle; first call after a nap takes ~30s. Fine for this use case.

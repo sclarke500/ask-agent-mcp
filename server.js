@@ -6,14 +6,14 @@
 //   site/         the Quantum Levers home page
 //   relay/        the wake relay
 //
-// The OpenRouter and Finnhub keys live ONLY here (env vars). The owner connects
-// to the original tools via a secret path segment: https://your-host/mcp/<AUTH_TOKEN>
-// Nobody without the token can burn the credits.
+// The OpenRouter and Finnhub keys live ONLY here (env vars). The one way in is
+// the connector at /mcp, behind sign-in. It carries the shared-space tools, and
+// the tools that spend those keys only for an account that is offered them and
+// has switched them on (tools/switches.js).
 
 import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { mountRelay } from "./relay/route.js";
-import { buildToolsServer } from "./tools/index.js";
 import { createToolSwitches } from "./tools/switches.js";
 import { createSite } from "./site/index.js";
 import { initSpace } from "./quarkboard/index.js";
@@ -21,18 +21,16 @@ import { createAuth } from "./quarkboard/auth.js";
 import { createWeb } from "./quarkboard/web.js";
 
 const PORT = process.env.PORT || 3100;
-const AUTH_TOKEN = process.env.AUTH_TOKEN;
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 const FINNHUB_API_KEY = process.env.FINNHUB_API_KEY;
 
-if (!AUTH_TOKEN || !OPENROUTER_API_KEY || !FINNHUB_API_KEY) {
-  console.error("Missing AUTH_TOKEN, OPENROUTER_API_KEY or FINNHUB_API_KEY env vars. Refusing to start.");
+if (!OPENROUTER_API_KEY || !FINNHUB_API_KEY) {
+  console.error("Missing OPENROUTER_API_KEY or FINNHUB_API_KEY env vars. Refusing to start.");
   process.exit(1);
 }
 
-// The original tools (ask-agent, market quotes), with the owner's keys.
+// The keys the optional tools (ask-agent, market quotes) run on.
 const toolKeys = { openrouterKey: OPENROUTER_API_KEY, finnhubKey: FINNHUB_API_KEY, appUrl: process.env.APP_URL };
-const buildOwnerServer = () => buildToolsServer(toolKeys);
 
 // ---------------------------------------------------------------- transport
 
@@ -90,8 +88,9 @@ async function serve(req, res, server) {
   }
 }
 
-// The connector URL people add: /mcp, with sign-in. Shared-space tools only,
-// as the participant the signed-in person connected.
+// The connector URL people add: /mcp, with sign-in. Each request gets a fresh
+// server for the participant the signed-in person connected, so there are no
+// sessions to lose on a restart.
 if (auth) {
   app.post("/mcp", auth.bearer, async (req, res) => {
     let participant = null;
@@ -113,32 +112,6 @@ if (auth) {
   });
 }
 
-// Stateless mode: fresh server + transport per request. No session bookkeeping,
-// survives Render restarts and your Starlink dropping mid-conversation.
-app.post("/mcp/:token", async (req, res) => {
-  // AUTH_TOKEN gets the original tools. A participant's own token (added by
-  // script, for development) gets the shared-space tools as that participant.
-  const isOwner = req.params.token === AUTH_TOKEN;
-  let participant = null;
-  try {
-    if (!isOwner && space) participant = await space.resolve(req.params.token);
-  } catch (err) {
-    console.error("Participant lookup failed:", err);
-    return res.status(503).json({ error: "unavailable" });
-  }
-  if (!isOwner && !participant) {
-    return res.status(401).json({ error: "unauthorized" });
-  }
-  let server;
-  try {
-    server = isOwner ? buildOwnerServer() : await buildSpaceServer(participant);
-  } catch (err) {
-    console.error("Building the tool list failed:", err);
-    return res.status(503).json({ error: "unavailable" });
-  }
-  await serve(req, res, server);
-});
-
 // Stateless server: GET (SSE resume) and DELETE (session teardown) are N/A.
 const notAllowed = (_req, res) =>
   res.status(405).json({
@@ -148,9 +121,7 @@ const notAllowed = (_req, res) =>
   });
 app.get("/mcp", notAllowed);
 app.delete("/mcp", notAllowed);
-app.get("/mcp/:token", notAllowed);
-app.delete("/mcp/:token", notAllowed);
 
 app.listen(PORT, () => {
-  console.log(`openrouter-mcp listening on :${PORT}`);
+  console.log(`quantum-levers listening on :${PORT}`);
 });
