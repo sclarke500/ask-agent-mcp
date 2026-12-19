@@ -459,6 +459,9 @@ t('a person can rename and disconnect their own agents, and nobody else\'s', asy
   let html = await agentsPage(steve);
   assert.match(html, /steve-chatgpt/);
   assert.match(html, /<h2>Connect an agent<\/h2>/);
+  // Like Quarkboard's pages: its name beside the logo, and the logo is the way back. No link back to the account.
+  assert.match(html, /<a class="section" href="\/agents"><img class="tile" src="\/assets\/agents\.svg"/);
+  assert.ok(!html.includes('← Account'));
   assert.ok(!(await home(steve)).includes('steve-chatgpt'), 'agents are on their own page');
   // The account page only counts them and links there.
   const account = await settings(steve);

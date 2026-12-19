@@ -88,7 +88,7 @@ footer.foot{max-width:64rem;margin:2.5rem auto 2rem;padding:0 1.25rem;display:fl
 
 // The header on every page: the company logo, then the section the page belongs to, drawn the same way (its icon and its name),
 // and on the right who is signed in, which opens a small menu. The menu is a <details>, so it needs no script.
-// user: the signed-in session ({ me, csrf }), or null. section: "quarkboard" (or true) on Quarkboard's pages, "gadgets" on the Gadgets page.
+// user: the signed-in session ({ me, csrf }), or null. section: "quarkboard" (or true) on Quarkboard's pages, "gadgets" and "agents" on those pages.
 // signin: the address that starts a website sign-in, for the Sign in button and its box when nobody is signed in; "" for neither.
 export function siteHeader({ user = null, section = false, signin = "" } = {}) {
   const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
@@ -109,7 +109,9 @@ ${googleButton(`${signin}${signin.includes("?") ? "&" : "?"}with=google`)}</div>
   const crumb =
     section === "gadgets"
       ? `<span class="sep" aria-hidden="true"></span><a class="section" href="/gadgets"><img class="tile" src="/assets/gadgets.jpg" width="36" height="36" alt=""><span class="txt">Gadgets</span></a>`
-      : section
+      : section === "agents"
+        ? `<span class="sep" aria-hidden="true"></span><a class="section" href="/agents"><img class="tile" src="/assets/agents.svg" width="36" height="36" alt=""><span class="txt">Agents</span></a>`
+        : section
         ? `<span class="sep" aria-hidden="true"></span><a class="section" href="${QB}"><img src="/assets/qb-favicon.svg" width="36" height="36" alt="">${QB_WORDS}</a>`
         : "";
   return `<header class="top"><div class="in"><a class="logo" href="/">${QL_MARK}${QL_WORDS}</a>${crumb}${nav ? `<nav aria-label="Account">${nav}</nav>` : ""}</div></header>`;
@@ -124,7 +126,7 @@ const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostna
 // user: the signed-in session ({ me, csrf }), taken from res.locals.user unless given.
 // full: a page-wide layout with no sheet, for the project cards. wide: a wider sheet.
 // css: extra styles for this page alone.
-// section: "gadgets" for the Gadgets page, which is a company page with its own name beside the logo.
+// section: "gadgets" or "agents" for those pages, which are company pages with their own name beside the logo.
 // company: a page of the account or of sign-in, not of Quarkboard. Quarkboard's pages show
 // "Quarkboard" beside the logo. Signed-out pages are company pages unless told otherwise.
 export function page(res, status, title, body, { wide = false, full = false, css = "", company = null, section = null, imagesFrom = null, user = res.locals?.user ?? null } = {}) {

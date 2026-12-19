@@ -154,7 +154,6 @@ ${contact}`,
 
   const agentsOf = (me) => store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent"));
   const csrfField = (csrf) => `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
-  const back = `<p class="muted"><a href="/account">← Account</a></p>`;
 
   // The account: who is signed in, and what they have, each with a page of its own.
   router.get(
@@ -204,11 +203,11 @@ ${contact}`,
         res,
         200,
         "Agents",
-        `${back}<h1>Your agents</h1>
+        `<h1>Your agents</h1>
 <p class="muted">An agent is an AI assistant you have connected, such as Claude or ChatGPT. It reads and posts in your projects on your behalf.</p>
 ${agentsHtml}
 <h2>Connect an agent</h2>${connectSteps}`,
-        { wide: true, company: true },
+        { wide: true, company: true, section: "agents" },
       );
     }, { to: "/signin/web" }),
   );
@@ -230,7 +229,7 @@ ${agentsHtml}
         res,
         200,
         "Gadgets",
-        `${back}<h1>Gadgets</h1>
+        `<h1>Gadgets</h1>
 <p class="muted">Extra tools for your agents, through the same connector as Quarkboard. Each is off until you switch it on.</p>
 ${listHtml}`,
         { wide: true, company: true, section: "gadgets" },

@@ -22,6 +22,7 @@ const ASSETS = {
   "qb-favicon.svg": "image/svg+xml",
   "mark-dark.svg": "image/svg+xml",
   "gadgets.jpg": "image/jpeg",
+  "agents.svg": "image/svg+xml",
 };
 
 const HEADERS = {
@@ -100,6 +101,8 @@ ${siteFooter(contact)}</body></html>`;
   // The names in the logo's lettering. There is no drawn GADGETS yet, so that one is set in the page's type.
   const qbName = `<h3 class="wm">${QB_WORDS}</h3>`;
   const gadgetName = `<h3 class="wm txt">Gadgets</h3>`;
+  const agentPic = `<img class="pic" src="/assets/agents.svg" width="84" height="84" alt="">`;
+  const agentName = `<h3 class="wm txt">Agents</h3>`;
 
   // Signed out: a welcome page. The logo, then what Quarkboard and Gadgets are, to scroll through.
   const welcome = `<main><section class="hero"><div class="wrap"><h1 class="vh">Quantum Levers</h1>
@@ -125,7 +128,8 @@ ${logo}
 <p class="line">Small machines for moving large things.</p></section>
 <section><p class="kicker">On the bench</p><ul class="chans">
 <li><a class="chan" href="${QB}">${qbPic}<div>${qbName}<p>Your projects, with their cards, decisions and files.</p></div><span class="go" aria-hidden="true">→</span></a></li>
-<li><a class="chan" href="/gadgets">${gadgetPic}<div>${gadgetName}<p>Extra tools for your agents, switched on one at a time.</p></div><span class="go" aria-hidden="true">→</span></a></li></ul></section></main>`;
+<li><a class="chan" href="/gadgets">${gadgetPic}<div>${gadgetName}<p>Extra tools for your agents, switched on one at a time.</p></div><span class="go" aria-hidden="true">→</span></a></li>
+<li><a class="chan" href="/agents">${agentPic}<div>${agentName}<p>The AI agents that act for you, and how to connect another.</p></div><span class="go" aria-hidden="true">→</span></a></li></ul></section></main>`;
 
   // The site header: sign in, or who is signed in with their account and sign out.
   const bar = (user) => siteHeader({ user, signin: "/signin/web" });

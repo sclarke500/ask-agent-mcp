@@ -16,4 +16,6 @@ Copied from the hub board, `brand/quantum-levers/`:
 
 | `gadgets.jpg` | `brand/gadgets/gadgets-loud.jpg`, made 320 px wide | The Gadgets toolbox, on the front page. On a cream background until a see-through version is ready. |
 
+| `agents.svg` | Drawn here as a stand-in | The Agents picture on the front page and in the header, until the drawn one arrives. |
+
 To add a file, also add its name to `ASSETS` in `site/index.js`: only names listed there are served.
