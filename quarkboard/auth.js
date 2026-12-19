@@ -37,7 +37,7 @@ export const ICON_LINKS = `<link rel="icon" href="/assets/favicon.svg" type="ima
 const lettering = (file, label) =>
   readFileSync(fileURLToPath(new URL(`../site/assets/${file}`, import.meta.url)), "utf8").replace("<svg", `<svg role="img" aria-label="${label}"`);
 const QL_WORDS = lettering("ql-wordmark-stacked.svg", "Quantum Levers");
-const QB_WORDS = lettering("qb-wordmark.svg", "Quarkboard");
+export const QB_WORDS = lettering("qb-wordmark.svg", "Quarkboard");
 // The colour mark beside it, with its own drawing for dark pages.
 const QL_MARK = `<picture><source srcset="/assets/mark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/assets/favicon.svg" width="40" height="40" alt=""></picture>`;
 
@@ -52,8 +52,8 @@ header.top .in{max-width:64rem;margin:0 auto;padding:.55rem 1.25rem;display:flex
 header.top .logo{display:flex;align-items:center;gap:.55rem;color:var(--ink);text-decoration:none}
 header.top .logo img{display:block;width:2.5rem;height:2.5rem}header.top .logo svg{display:block;height:1.9rem;width:auto}
 header.top .sep{width:1px;height:1.75rem;background:var(--edge)}
-header.top .section{display:flex;align-items:center;gap:.5rem;padding:.3rem .8rem .3rem .5rem;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--ink);text-decoration:none;transition:border-color .12s}
-header.top .section:hover{border-color:var(--ink)}header.top .section img{display:block;width:1.7rem;height:1.7rem}header.top .section svg{display:block;height:.85rem;width:auto}
+header.top .section{display:flex;align-items:center;gap:.5rem;color:var(--ink);text-decoration:none}
+header.top .section img{display:block;width:2.3rem;height:2.3rem}header.top .section svg{display:block;height:.95rem;width:auto}
 header.top nav{margin-left:auto;position:relative;font-size:.92rem}header.top form{margin:0}
 header.top .who{display:inline-block;width:2rem;height:2rem;line-height:2rem;border-radius:50%;background:var(--ink);color:var(--on-ink);text-align:center;font-size:.75rem;font-weight:700;margin:0}
 header.top details.user{margin:0;padding:0;border:0;background:none}
@@ -66,11 +66,10 @@ header.top .menu a,header.top .menu button{display:block;width:100%;margin:0;pad
 header.top .menu a:hover,header.top .menu button:hover{background:var(--wash)}
 header.top a.signin{display:block;padding:.4rem 1rem;border-radius:8px;background:var(--ink);color:var(--on-ink);font-weight:600;text-decoration:none}
 footer.foot{max-width:64rem;margin:2.5rem auto 2rem;padding:0 1.25rem;display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;color:var(--soft);font-size:.85rem}footer.foot a{color:inherit}
-@media(max-width:36rem){header.top .name{display:none}header.top .logo img{width:2.1rem;height:2.1rem}header.top .logo svg{height:1.6rem}header.top .section svg{height:.75rem}header.top .in{gap:.55rem;padding:.5rem .9rem}}
-@media(prefers-reduced-motion:reduce){header.top .section{transition:none}}
+@media(max-width:36rem){header.top .name{display:none}header.top .logo img{width:2.1rem;height:2.1rem}header.top .logo svg{height:1.6rem}header.top .section img{width:1.9rem;height:1.9rem}header.top .section svg{height:.75rem}header.top .in{gap:.55rem;padding:.5rem .9rem}}
 `;
 
-// The header on every page: the company logo, the section the page belongs to (a button beside the logo),
+// The header on every page: the company logo, then the section the page belongs to, drawn the same way (its icon and its name),
 // and on the right who is signed in, which opens a small menu. The menu is a <details>, so it needs no script.
 // user: the signed-in session ({ me, csrf }), or null. section: true on Quarkboard's pages.
 // signin: where the Sign in button goes when nobody is signed in; "" for no button.
@@ -83,7 +82,7 @@ export function siteHeader({ user = null, section = false, signin = "" } = {}) {
     : signin
       ? `<a class="signin" href="${esc(signin)}">Sign in</a>`
       : "";
-  return `<header class="top"><div class="in"><a class="logo" href="/">${QL_MARK}${QL_WORDS}</a>${section ? `<span class="sep" aria-hidden="true"></span><a class="section" href="${QB}"><img src="/assets/qb-favicon.svg" width="28" height="28" alt="">${QB_WORDS}</a>` : ""}${nav ? `<nav aria-label="Account">${nav}</nav>` : ""}</div></header>`;
+  return `<header class="top"><div class="in"><a class="logo" href="/">${QL_MARK}${QL_WORDS}</a>${section ? `<span class="sep" aria-hidden="true"></span><a class="section" href="${QB}"><img src="/assets/qb-favicon.svg" width="36" height="36" alt="">${QB_WORDS}</a>` : ""}${nav ? `<nav aria-label="Account">${nav}</nav>` : ""}</div></header>`;
 }
 export const siteFooter = (extra = "") => `<footer class="foot"><span>Quantum Levers</span><a href="/privacy">Privacy</a>${extra}</footer>`;
 export const esc = (s) =>

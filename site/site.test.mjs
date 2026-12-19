@@ -84,7 +84,7 @@ test('the logo files are served, and nothing else is', async () => {
   assert.equal(jpg.headers['content-type'], 'image/jpeg');
   assert.ok(jpg.body.length > 10000);
   assert.match((await ask('site.test', '/assets/favicon.svg')).headers['content-type'], /image\/svg\+xml/);
-  for (const [path, type] of [['/favicon.ico', 'image/x-icon'], ['/assets/favicon.ico', 'image/x-icon'], ['/assets/apple-touch-icon.png', 'image/png'], ['/assets/og-image.png', 'image/png'], ['/assets/mark-dark.svg', 'image/svg+xml']]) {
+  for (const [path, type] of [['/favicon.ico', 'image/x-icon'], ['/assets/favicon.ico', 'image/x-icon'], ['/assets/apple-touch-icon.png', 'image/png'], ['/assets/og-image.png', 'image/png'], ['/assets/mark-dark.svg', 'image/svg+xml'], ['/assets/gadgets.jpg', 'image/jpeg']]) {
     const r = await ask('site.test', path);
     assert.equal(r.status, 200, path);
     assert.equal(r.headers['content-type'], type);

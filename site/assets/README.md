@@ -14,4 +14,6 @@ Copied from the hub board, `brand/quantum-levers/`:
 | `ql-wordmark-stacked.svg` | letters of `final/ql-quiet-stacked.svg` | QUANTUM over LEVERS, beside the mark in the header. Put into the page itself. |
 | `qb-wordmark.svg` | letters of `brand/quarkboard/final/qb-quiet-oneline.svg` | QUARKBOARD, on the Quarkboard button in the header. Put into the page itself. |
 
+| `gadgets.jpg` | `brand/gadgets/gadgets-loud.jpg`, made 320 px wide | The Gadgets toolbox, on the front page. On a cream background until a see-through version is ready. |
+
 To add a file, also add its name to `ASSETS` in `site/index.js`: only names listed there are served.
