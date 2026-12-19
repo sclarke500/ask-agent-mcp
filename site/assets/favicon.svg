@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="15.16 -12.84 481.68 481.68" width="481.68" height="481.68">
+<defs>
     <clipPath id="body"><path d="M112 176 L400 176 Q424 176 430 198 L470 396 Q476 444 428 444 L84 444 Q36 444 42 396 L82 198 Q88 176 112 176 Z"/></clipPath>
   </defs>
   <!-- console body, slightly tapered like the Loud console -->

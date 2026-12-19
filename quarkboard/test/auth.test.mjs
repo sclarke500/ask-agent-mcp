@@ -614,7 +614,7 @@ t('a PDF and an image are uploaded, come back the same, and go into the export',
 
   const steve = await webSignIn('code-steve');
   const view = await get(`/quarkboard/board/${p}/file/${logo.id}`, steve);
-  assert.match(view.headers.get('content-security-policy'), /img-src http:\/\/127\.0\.0\.1:3208$/);
+  assert.match(view.headers.get('content-security-policy'), /img-src 'self' http:\/\/127\.0\.0\.1:3208$/);
   const src = /<img src="([^"]+)"/.exec(await view.text())[1].replaceAll('&amp;', '&');
   assert.deepEqual(Buffer.from(await (await fetch(src)).arrayBuffer()), png2);
 

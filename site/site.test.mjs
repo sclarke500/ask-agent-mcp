@@ -41,6 +41,8 @@ test('the front page is the company page, with links to Quarkboard and the accou
   assert.match(html, /class="tile" href="\/quarkboard"/);
   assert.match(html, /href="\/account"/);
   assert.ok(!/<script/i.test(html));
+  assert.match(html, /rel="icon" href="\/assets\/favicon\.svg"/);
+  assert.match(html, /property="og:image" content="https:\/\/site\.test\/assets\/og-image\.png"/);
   assert.match(r.headers['content-security-policy'], /default-src 'none'/);
   assert.equal(r.headers['x-frame-options'], 'DENY');
 });
@@ -50,7 +52,12 @@ test('the logo files are served, and nothing else is', async () => {
   assert.equal(jpg.status, 200);
   assert.equal(jpg.headers['content-type'], 'image/jpeg');
   assert.ok(jpg.body.length > 10000);
-  assert.match((await ask('site.test', '/assets/icon.svg')).headers['content-type'], /image\/svg\+xml/);
+  assert.match((await ask('site.test', '/assets/favicon.svg')).headers['content-type'], /image\/svg\+xml/);
+  for (const [path, type] of [['/favicon.ico', 'image/x-icon'], ['/assets/favicon.ico', 'image/x-icon'], ['/assets/apple-touch-icon.png', 'image/png'], ['/assets/og-image.png', 'image/png']]) {
+    const r = await ask('site.test', path);
+    assert.equal(r.status, 200, path);
+    assert.equal(r.headers['content-type'], type);
+  }
   for (const path of ['/assets/README.md', '/assets/quiet-oneline.svg', '/assets/../index.js', '/assets/%2e%2e/index.js', '/assets/constructor', '/assets/']) {
     assert.equal((await ask('site.test', path)).status, 404, path);
   }

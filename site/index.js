@@ -7,14 +7,18 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { esc, QB } from "../quarkboard/auth.js";
+import { esc, QB, ICON_LINKS } from "../quarkboard/auth.js";
 
 const ASSET_DIR = fileURLToPath(new URL("./assets/", import.meta.url));
 // Only these names are ever served: the path in the URL is never used to open a file.
 const ASSETS = {
   "loud-light.jpg": "image/jpeg",
   "loud-dark.jpg": "image/jpeg",
-  "icon.svg": "image/svg+xml",
+  "favicon.svg": "image/svg+xml",
+  "favicon.ico": "image/x-icon",
+  "favicon-32x32.png": "image/png",
+  "apple-touch-icon.png": "image/png",
+  "og-image.png": "image/png",
 };
 
 const HEADERS = {
@@ -67,10 +71,16 @@ export function createSite({ env = process.env, publicUrl = "" } = {}) {
     .replace("<svg", '<svg role="img" aria-label="Quantum Levers"');
   const contact = env.CONTACT_EMAIL ? `<a href="mailto:${esc(env.CONTACT_EMAIL)}">${esc(env.CONTACT_EMAIL)}</a>` : "";
 
+  // The card shown when the address is pasted into a chat or post. It needs a full address.
+  const social = home
+    ? `<meta property="og:type" content="website"><meta property="og:title" content="Quantum Levers"><meta property="og:description" content="Small machines for moving large things.">
+<meta property="og:url" content="${esc(home.origin)}/"><meta property="og:image" content="${esc(home.origin)}/assets/og-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">`
+    : "";
   const shell = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
 <meta name="description" content="Quantum Levers is a small software workshop.">
-<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><style>${STYLE}</style></head><body>${body}
+${ICON_LINKS}${social}<style>${STYLE}</style></head><body>${body}
 <footer>${quietLogo}<span class="links"><a href="/account">Your account</a>${contact}</span></footer></body></html>`;
 
   const tiles = `<h2>On the bench</h2><ul class="tiles">
@@ -97,8 +107,9 @@ ${tiles}</main>`,
     mount(app) {
       app.use(www);
       app.get("/", (_req, res) => page(res, home_html));
-      app.get("/assets/:name", (req, res, next) => {
-        const name = req.params.name;
+      // Browsers ask for /favicon.ico on their own.
+      app.get(["/assets/:name", "/favicon.ico"], (req, res, next) => {
+        const name = req.params.name ?? "favicon.ico";
         if (!Object.hasOwn(assets, name)) return next();
         res.status(200).set({ ...HEADERS, "content-type": ASSETS[name], "cache-control": "public, max-age=86400" }).send(assets[name]);
       });

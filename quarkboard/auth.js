@@ -29,6 +29,8 @@ const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const rand = (n = 32) => randomBytes(n).toString("base64url");
 // Where Quarkboard's own pages live on the site. The account, sign-in and privacy pages are at the root.
 export const QB = "/quarkboard";
+// Tab and home-screen icons, for the <head> of every page. The files are served by site/.
+export const ICON_LINKS = `<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">`;
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -55,11 +57,11 @@ export function page(res, status, title, body, { wide = false, full = false, com
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
       "x-frame-options": "DENY",
-      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'${imagesFrom ? `; img-src ${imagesFrom}` : ""}`,
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; img-src 'self'${imagesFrom ? ` ${imagesFrom}` : ""}`,
       "referrer-policy": "no-referrer",
     })
     .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · ${company ? "Quantum Levers" : "Quarkboard"}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · ${company ? "Quantum Levers" : "Quarkboard"}</title>${ICON_LINKS}
 <style>
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
 main{max-width:26rem;margin:8vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
