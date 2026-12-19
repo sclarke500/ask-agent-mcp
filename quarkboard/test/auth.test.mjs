@@ -368,6 +368,29 @@ t('a person with no agent can sign in on the website and accept an invite there'
   const board = await (await get(`/quarkboard/board/${p.id}`, dad)).text();
   assert.match(board, /<h2 id="people">People<\/h2>.*<strong>Steve<\/strong>.*Agents: [^<]*Claude.*<strong>Dad<\/strong> <span class="muted">\(you\)/s);
   assert.match(board, /action="\/quarkboard\/people\/leave"/);
+  // Steve made the project, so he is its owner. Dad, a member, can leave but cannot delete it or hand it over.
+  assert.match(board, /<strong>Steve<\/strong> <span class="tag">owner<\/span>/);
+  assert.ok(!board.includes('/people/delete') && !board.includes('/people/owner'));
+  for (const [path, more] of [['delete', { confirm: 'delete' }], ['owner', { person: 'dad' }]]) {
+    assert.equal((await postForm(`/quarkboard/people/${path}`, { project: p.id, csrf: csrfOf(html), ...more }, dad)).status, 400, path);
+  }
+  // Steve cannot leave, only delete; he can make Dad the owner, and then it is the other way round.
+  const steveWeb = await webSignIn('code-steve');
+  const steveBoard = async () => (await get(`/quarkboard/board/${p.id}`, steveWeb)).text();
+  let mine = await steveBoard();
+  assert.match(mine, /action="\/quarkboard\/people\/delete"/);
+  assert.match(mine, /action="\/quarkboard\/people\/owner">.*name="person" value="dad"><button class="quiet">Make owner/s);
+  assert.ok(!mine.includes('/people/leave'));
+  assert.equal((await postForm('/quarkboard/people/leave', { project: p.id, csrf: csrfOf(mine) }, steveWeb)).status, 400);
+  const asked = await postForm('/quarkboard/people/delete', { project: p.id, csrf: csrfOf(mine) }, steveWeb);
+  assert.equal(asked.status, 200);
+  assert.match(await asked.text(), /1 other person is in this project, and it is deleted for them too/);
+  const handed = await postForm('/quarkboard/people/owner', { project: p.id, person: 'dad', csrf: csrfOf(mine) }, steveWeb);
+  assert.equal(handed.headers.get('location'), `/quarkboard/board/${p.id}#people`);
+  mine = await steveBoard();
+  assert.match(mine, /<strong>Dad<\/strong> <span class="tag">owner<\/span>/);
+  assert.ok(mine.includes('/people/leave') && !mine.includes('/people/delete'));
+  assert.equal((await postForm('/quarkboard/people/owner', { project: p.id, person: 'steve', csrf: csrfOf(html) }, dad)).status, 303);
   assert.ok((await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 
   // Leaving takes him out again.
@@ -411,13 +434,17 @@ t('members see who is invited and can cancel; the last person leaving must confi
   assert.match(html, /waiting for an answer: dad@example\.com/);
 
   // Leave: a warning first, and nothing is deleted yet.
+  // Alone in the project, the page offers Delete, not Leave.
+  html = await people();
+  assert.match(html, /<button class="quiet danger">Delete project<\/button>/);
+  assert.ok(!html.includes('Leave project'));
   const warn = await postForm('/quarkboard/people/leave', { project: p.id, csrf }, steve);
   assert.equal(warn.status, 200);
   assert.match(await warn.text(), /You are the last person in this project/);
   assert.ok((await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
 
   // Confirmed: the project, its posts and dad's invite are gone.
-  assert.equal((await postForm('/quarkboard/people/leave', { project: p.id, csrf, confirm: 'delete' }, steve)).status, 303);
+  assert.equal((await postForm('/quarkboard/people/delete', { project: p.id, csrf, confirm: 'delete' }, steve)).status, 303);
   assert.ok(!(await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
   assert.match((await tool(agent, 'list_changes_since', { project: p.id })).error, /no_such_project/);
   assert.ok(!(await home(dad)).includes('Short lived'));
@@ -678,9 +705,9 @@ t('a PDF and an image are uploaded, come back the same, and go into the export',
   assert.equal(index.files.length, 4);
   assert.ok(index.posts.length >= 6);
 
-  // Leaving as the last person names the number of files, and only then deletes.
+  // Deleting names the number of files, and only then deletes.
   const csrf = csrfOf(await home(steve));
-  const leave = (x) => postForm('/quarkboard/people/leave', { csrf, project: p, ...x }, steve);
+  const leave = (x) => postForm('/quarkboard/people/delete', { csrf, project: p, ...x }, steve);
   assert.match(await (await leave({})).text(), /It holds 4 files/);
   assert.equal((await leave({ confirm: 'delete', files: '3' })).status, 200);
   assert.equal((await get(`/quarkboard/board/${p}`, steve)).status, 200);

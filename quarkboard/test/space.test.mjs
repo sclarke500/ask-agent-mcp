@@ -243,10 +243,46 @@ for (const backend of backends) {
     await space.invite(steve, { project: p, email: 'sis@example.com' });
     await space.acceptInvite(sis, { project: p });
     await space.post(claude, { project: p, body: 'before leaving' });
+    // Steve made it, so he owns it: he cannot leave while Sis is in it, and only he can hand it over or delete it.
+    assert.equal((await space.listProjects(sis))[0].owner, 'steve');
+    await rejects(space.leaveProject(claude, { project: p }), 'owner_cannot_leave');
+    await rejects(space.transferOwner(sis, { project: p, to: 'sis' }), 'not_owner');
+    await rejects(space.deleteProject(sis, { project: p, confirm: true }), 'not_owner');
+    for (const to of ['steve', 'claude-code', 'nobody']) await rejects(space.transferOwner(steve, { project: p, to }), 'bad_owner');
+    assert.deepEqual(await space.transferOwner(claude, { project: p, to: 'sis' }), { project: p, owner: 'sis' });
+    assert.equal((await space.listProjects(steve))[0].owner, 'sis');
+    await rejects(space.deleteProject(steve, { project: p, confirm: true }), 'not_owner');
+    await rejects(space.leaveProject(sis, { project: p }), 'owner_cannot_leave');
     assert.deepEqual(await space.leaveProject(claude, { project: p }), { project: p, left: ['claude-code', 'grok', 'steve'] });
     assert.deepEqual(await space.listProjects(steve), []);
     await rejects(space.post(grok, { project: p, body: 'still here?' }), 'no_such_project');
     assert.equal((await space.listChangesSince(sis, { project: p })).events.length, 1, 'the posts stay for those who remain');
+  });
+
+  t('the owner can delete a project with other people in it, after confirming', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const sis = { id: 'sis', person: 'sis', kind: 'person', name: 'Sis', email: 'sis@example.com' };
+    await store.upsertParticipant(sis);
+    const p = (await space.createProject(steve, { title: 'x' })).id;
+    await space.invite(steve, { project: p, email: 'sis@example.com' });
+    await space.acceptInvite(sis, { project: p });
+    await rejects(space.deleteProject(steve, { project: p }), 'last_person');
+    assert.equal((await space.listProjects(sis)).length, 1);
+    assert.equal((await space.deleteProject(steve, { project: p, confirm: true })).deleted, true);
+    assert.deepEqual(await space.listProjects(sis), []);
+    assert.deepEqual(await space.listProjects(steve), []);
+  });
+
+  t('a project from before owners were recorded belongs to whoever made it, or failing that its first person', async () => {
+    const store = await backend.make();
+    const space = createSpace({ store });
+    const sis = { id: 'sis', person: 'sis', kind: 'person', name: 'Sis', email: 'sis@example.com' };
+    await store.upsertParticipant(sis);
+    await store.insertProject({ id: 'pold1', title: 'made by an agent', members: ['claude-code', 'grok', 'sis', 'steve'], seq: 0, createdBy: 'claude-code', createdAt: 1 });
+    await store.insertProject({ id: 'pold2', title: 'maker gone', members: ['claude-code', 'grok', 'sis', 'steve'], seq: 0, createdBy: 'someone-else', createdAt: 1 });
+    const owners = Object.fromEntries((await space.listProjects(steve)).map((x) => [x.id, x.owner]));
+    assert.deepEqual(owners, { pold1: 'steve', pold2: 'sis' });
   });
 
   t('the last person leaving must confirm, and that deletes the project, posts and invites', async () => {

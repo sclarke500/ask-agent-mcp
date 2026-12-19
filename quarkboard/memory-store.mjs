@@ -182,6 +182,9 @@ export function createMemoryStore({ participants = [] } = {}) {
       const p = projects.get(projectId);
       p.members = p.members.filter((id) => !ids.includes(id));
     },
+    async setOwner(projectId, personId) {
+      projects.get(projectId).owner = personId;
+    },
     async addInvite(projectId, email) {
       const p = projects.get(projectId);
       p.invites = [...new Set([...(p.invites ?? []), email])];

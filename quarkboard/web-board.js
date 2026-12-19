@@ -56,6 +56,7 @@ main.full .ws .panel{padding:1rem 1.15rem}main.full .ws h2{margin:0 0 .6rem;font
 .reg .meta{display:block;color:var(--soft);font-size:.85rem;overflow-wrap:anywhere}.reg p{margin:.25rem 0 0;font-size:.85rem;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .kind{font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--teal)}
 .mini{list-style:none;margin:0;padding:0}.mini li{margin:0;padding:.35rem 0;overflow-wrap:anywhere}.mini .meta{display:block;color:var(--soft);font-size:.8rem}
+button.danger{color:var(--pop);border-color:var(--pop)}button.danger:hover{background:var(--pop);color:var(--on-pop);border-color:var(--pop)}
 @media(max-width:60rem){.ws{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:36rem){.feed li{grid-template-columns:minmax(0,1fr);gap:0}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;
@@ -137,12 +138,15 @@ ${e.where ? `<span class="meta">${whereHtml(e)}</span>` : ""}${e.stageNote || e.
       const recent = (await store.eventsAfter(o.project, seq - 10, 10)).reverse();
       const who = new Map((await store.participantsByIds([...new Set([...mine.members, ...recent.map((e) => e.author)])])).map((x) => [x.id, x]));
       const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(o.project)}">`;
+      // The owner can delete the project or hand it to someone else in it; everyone else can leave.
+      const owns = mine.owner === me.id;
       const people = mine.members.map((id) => who.get(id)).filter((x) => x?.kind === "person");
       const peopleHtml = `<h2 id="people">People</h2>
 <ul>${people
         .map((x) => {
           const agents = mine.members.map((id) => who.get(id)).filter((a) => a?.kind === "agent" && a.person === x.id);
-          return `<li><strong>${esc(x.name)}</strong>${x.id === me.id ? ` <span class="muted">(you)</span>` : ""}${agents.length ? `<br><span class="muted">Agents: ${agents.map((a) => esc(a.name)).join(", ")}</span>` : ""}</li>`;
+          const handOver = owns && x.id !== me.id ? `<form class="row" method="post" action="${QB}/people/owner">${hidden}<input type="hidden" name="person" value="${esc(x.id)}"><button class="quiet">Make owner</button></form>` : "";
+          return `<li><strong>${esc(x.name)}</strong>${x.id === me.id ? ` <span class="muted">(you)</span>` : ""}${x.id === mine.owner ? ` ${badge("owner", false)}` : ""}${handOver}${agents.length ? `<br><span class="muted">Agents: ${agents.map((a) => esc(a.name)).join(", ")}</span>` : ""}</li>`;
         })
         .join("")}</ul>
 ${(mine.invites ?? [])
@@ -153,7 +157,11 @@ ${(mine.invites ?? [])
         .join("")}
 <form class="row" method="post" action="${QB}/people/invite">${hidden}<input class="grow" name="email" type="email" required maxlength="254" placeholder="name@example.com" aria-label="Email address to invite"><button>Invite</button></form>
 <p class="muted">Someone you invite sees everything in this project once they accept, and so do their agents. Everyone here can see the address you invite.</p>
-<form class="row" method="post" action="${QB}/people/leave">${hidden}<span class="grow muted">Leaving takes you and your agents out of this project.</span><button class="quiet">Leave project</button></form>`;
+${
+        owns
+          ? `<form class="row" method="post" action="${QB}/people/delete">${hidden}<span class="grow muted">${people.length > 1 ? "You own this project, so you cannot leave it. Make someone else the owner first, or delete it for everyone." : "You own this project. Deleting removes it and everything in it."}</span><button class="quiet danger">Delete project</button></form>`
+          : `<form class="row" method="post" action="${QB}/people/leave">${hidden}<span class="grow muted">Leaving takes you and your agents out of this project.</span><button class="quiet">Leave project</button></form>`
+      }`;
 
       const topicRow = (t) => {
         const open = t.cards.filter((c) => inProgress(c) || waitsForYou(c) || notStarted(c)).length;

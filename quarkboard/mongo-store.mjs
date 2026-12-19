@@ -45,7 +45,7 @@ export async function createMongoStore(db) {
 
   const person = (d) =>
     d ? { id: d._id, person: d.person, kind: d.kind, name: d.name, email: d.email, tokenHash: d.tokenHash } : null;
-  const project = (d) => (d ? { id: d._id, title: d.title, members: d.members, seq: d.seq, invites: d.invites ?? [] } : null);
+  const project = (d) => (d ? { id: d._id, title: d.title, members: d.members, seq: d.seq, invites: d.invites ?? [], owner: d.owner ?? null, createdBy: d.createdBy ?? null } : null);
   const bare = (d) => {
     if (!d) return null;
     const { _id, ...rest } = d;
@@ -230,6 +230,9 @@ export async function createMongoStore(db) {
     },
     async removeMembers(projectId, ids) {
       await projects.updateOne({ _id: projectId }, { $pull: { members: { $in: ids } } });
+    },
+    async setOwner(projectId, personId) {
+      await projects.updateOne({ _id: projectId }, { $set: { owner: personId } });
     },
     async addInvite(projectId, email) {
       await projects.updateOne({ _id: projectId }, { $addToSet: { invites: email } });

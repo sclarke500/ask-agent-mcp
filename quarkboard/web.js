@@ -249,35 +249,75 @@ ${toolsHtml}<h2>Your agents</h2>${agentsHtml}
     ),
   );
 
+  // Deleting asks twice: this page says what goes with the project, and its button is the second yes.
+  async function confirmDelete(res, me, csrf, project) {
+    const mine = (await core.listProjects(me)).find((p) => p.id === project);
+    const title = mine?.title ?? project;
+    const others = (await store.participantsByIds(mine?.members ?? [])).filter((x) => x.kind === "person" && x.id !== me.id).length;
+    const count = (await store.filesFor(project)).length;
+    const files = `${count} file${count === 1 ? "" : "s"}`;
+    page(
+      res,
+      200,
+      "Delete this project?",
+      `<h1>Delete “${esc(title)}”?</h1>
+<p>${others ? `<strong>${others} other ${others === 1 ? "person is" : "people are"} in this project, and it is deleted for them too.</strong> ` : "You are the last person in this project. "}Deleting it removes every card, topic and post in it, its registry, and any invites still waiting. This cannot be undone.</p>
+${count ? `<p><strong>It holds ${files}, counting archived ones. They and every older version are deleted too,</strong> and this may be the only copy.</p><a class="btn" href="${QB}/board/${esc(project)}/export">Download everything first</a>` : ""}
+<form method="post" action="${QB}/people/delete"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}"><input type="hidden" name="files" value="${count}">
+<button${count ? ' class="quiet"' : ""} name="confirm" value="delete">Delete the project${count ? ` and its ${files}` : ""}</button></form>
+<a class="btn quiet" href="${QB}/board/${esc(project)}">Keep it</a>`,
+    );
+  }
+  const asksAgain = (err) => err?.code === "last_person" || err?.code === "has_files";
+
   router.post(
     `${QB}/people/leave`,
     form,
     signedIn(
       async (req, res, { me, csrf }) => {
         const project = String(req.body.project ?? "");
-        let done;
         try {
-          done = await core.leaveProject(me, { project, confirm: req.body.confirm === "delete", confirmFiles: req.body.files });
+          await core.leaveProject(me, { project });
         } catch (err) {
-          if (err?.code !== "last_person" && err?.code !== "has_files") throw err;
-          // The last person: say what leaving does, and ask again.
-          const title = (await core.listProjects(me)).find((p) => p.id === project)?.title ?? project;
-          const count = (await store.filesFor(project)).length;
-          const files = `${count} file${count === 1 ? "" : "s"}`;
-          return page(
-            res,
-            200,
-            "Delete this project?",
-            `<h1>Leave and delete “${esc(title)}”?</h1>
-<p>You are the last person in this project. If you leave, the project is deleted, with every post in it and any invites still waiting. This cannot be undone.</p>
-${count ? `<p><strong>It holds ${files}, counting archived ones. They and every older version are deleted too,</strong> and this may be the only copy.</p><a class="btn" href="${QB}/board/${esc(project)}/export">Download everything first</a>` : ""}
-<form method="post" action="${QB}/people/leave"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="project" value="${esc(project)}"><input type="hidden" name="files" value="${count}">
-<button${count ? ' class="quiet"' : ""} name="confirm" value="delete">Leave and delete the project${count ? ` and its ${files}` : ""}</button></form>
-<a class="btn quiet" href="${QB}/board/${esc(project)}">Keep it</a>`,
-          );
+          // The last person cannot leave, only delete.
+          if (!asksAgain(err)) throw err;
+          return confirmDelete(res, me, csrf, project);
         }
-        note(done.deleted ? "project_deleted" : "left_project", { person: me.id, project });
+        note("left_project", { person: me.id, project });
         res.redirect(303, QB);
+      },
+      { action: true },
+    ),
+  );
+
+  router.post(
+    `${QB}/people/delete`,
+    form,
+    signedIn(
+      async (req, res, { me, csrf }) => {
+        const project = String(req.body.project ?? "");
+        try {
+          await core.deleteProject(me, { project, confirm: req.body.confirm === "delete", confirmFiles: req.body.files });
+        } catch (err) {
+          if (!asksAgain(err)) throw err;
+          return confirmDelete(res, me, csrf, project);
+        }
+        note("project_deleted", { person: me.id, project });
+        res.redirect(303, QB);
+      },
+      { action: true },
+    ),
+  );
+
+  router.post(
+    `${QB}/people/owner`,
+    form,
+    signedIn(
+      async (req, res, { me }) => {
+        const project = String(req.body.project ?? "");
+        const { owner } = await core.transferOwner(me, { project, to: String(req.body.person ?? "") });
+        note("owner_changed", { person: me.id, project, owner });
+        res.redirect(303, `${QB}/board/${encodeURIComponent(project)}#people`);
       },
       { action: true },
     ),

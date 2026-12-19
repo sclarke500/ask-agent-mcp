@@ -63,7 +63,19 @@ export function createSpace({ store, blobs = null, now = () => Date.now(), optio
   async function listProjects(me) {
     const ps = await store.projectsFor(me.id);
     // invites: email addresses invited and not yet answered. Members can see them.
-    return ps.map((p) => ({ id: p.id, title: p.title, members: p.members, ...(p.invites?.length ? { invites: p.invites } : {}) }));
+    // owner: the person who can delete the project or hand it to someone else.
+    return Promise.all(ps.map(async (p) => ({ id: p.id, title: p.title, members: p.members, owner: await ownerOf(p), ...(p.invites?.length ? { invites: p.invites } : {}) })));
+  }
+
+  // Every project has one owner, a person in it. It is whoever was last made owner; for a project
+  // from before owners were recorded, or whose owner is gone, the person who made it if they are
+  // still in, and failing that the first person in it by id. So a project with people always has one.
+  async function ownerOf(p) {
+    const members = await store.participantsByIds(p.members);
+    const people = members.filter((x) => x.kind === 'person').map((x) => x.id).sort();
+    if (p.owner && people.includes(p.owner)) return p.owner;
+    const maker = members.find((x) => x.id === p.createdBy)?.person;
+    return maker && people.includes(maker) ? maker : people[0] ?? null;
   }
 
   async function createProject(me, { title, members = [] }) {
@@ -80,7 +92,7 @@ export function createSpace({ store, blobs = null, now = () => Date.now(), optio
     const all = new Set();
     for (const p of found) for (const x of await store.participantsByPerson(p.person)) all.add(x.id);
     const everyone = [...all].sort();
-    const project = { id: 'p' + randomBytes(4).toString('hex'), title: t, members: everyone, seq: 0, createdBy: me.id, createdAt: now() };
+    const project = { id: 'p' + randomBytes(4).toString('hex'), title: t, members: everyone, seq: 0, owner: me.person, createdBy: me.id, createdAt: now() };
     await store.insertProject(project);
     return { id: project.id, title: t, members: everyone };
   }
@@ -289,32 +301,62 @@ export function createSpace({ store, blobs = null, now = () => Date.now(), optio
     return { project: p.id, cancelled: addr };
   }
 
-  // Leaving takes the whole circle out. Posts already made stay, unless this
-  // is the last person: a project nobody is in could never be reached again,
-  // except by someone holding an old invite. So the last person leaving
-  // deletes it, with its posts and invites, and must say so with confirm.
+  // Leaving takes the whole circle out. Posts already made stay. The owner
+  // cannot leave while other people are in the project: they hand it to one
+  // of them first, or delete it. The last person cannot leave a project with
+  // nobody in it, which could never be reached again except by someone
+  // holding an old invite: for them leaving deletes it, and must say so.
   async function leaveProject(me, { project, confirm = false, confirmFiles = null }) {
     const p = await memberProject(me, project);
     const ids = await circleOf(me.person);
     const rest = p.members.filter((id) => !ids.includes(id));
     const peopleLeft = (await store.participantsByIds(rest)).filter((x) => x.kind === 'person').length;
-    if (peopleLeft === 0) {
-      if (!confirm) {
-        throw new SpaceError('last_person', 'You are the last person in this project. Leaving deletes it, with all its posts and invites. Confirm to go ahead.');
-      }
-      // The board may hold the only copy of its files, so deleting them takes
-      // a second, explicit yes to the number of files there are right now.
-      const count = await files.countFiles(p.id);
-      if (count > 0 && Number(confirmFiles) !== count) {
-        throw new SpaceError('has_files', `This project holds ${count} file${count === 1 ? '' : 's'}. Deleting it deletes them and every version of them. Download them first, or confirm the number.`);
-      }
-      const objects = await store.objectsFor(p.id);
-      await store.deleteProject(p.id);
-      await files.removeObjects(objects);
-      return { project: p.id, left: ids.sort(), deleted: true };
+    if (peopleLeft === 0) return remove(p, ids, { confirm, confirmFiles });
+    if ((await ownerOf(p)) === me.person) {
+      throw new SpaceError('owner_cannot_leave', 'You own this project. Make someone else its owner first, or delete it.');
     }
     await store.removeMembers(p.id, ids);
     return { project: p.id, left: ids.sort() };
+  }
+
+  // Deletes a project for everyone in it. Only its owner can.
+  async function deleteProject(me, { project, confirm = false, confirmFiles = null }) {
+    const p = await ownedProject(me, project);
+    return remove(p, await circleOf(me.person), { confirm, confirmFiles });
+  }
+
+  // Hands a project to another person in it. Only its owner can; they stay in as a member.
+  async function transferOwner(me, { project, to }) {
+    const p = await ownedProject(me, project);
+    const next = (await store.participantsByIds([slug(to)]))[0];
+    if (!next || next.kind !== 'person' || !p.members.includes(next.id) || next.id === me.person) {
+      throw new SpaceError('bad_owner', 'The new owner must be another person in this project.');
+    }
+    await store.setOwner(p.id, next.id);
+    return { project: p.id, owner: next.id };
+  }
+
+  async function ownedProject(me, project) {
+    const p = await memberProject(me, project);
+    if ((await ownerOf(p)) !== me.person) throw new SpaceError('not_owner', 'Only the owner of this project can do that.');
+    return p;
+  }
+
+  // The delete itself, after two explicit yeses: one to the delete, and, since
+  // the board may hold the only copy of its files, one to the number of files
+  // there are right now.
+  async function remove(p, ids, { confirm, confirmFiles }) {
+    if (!confirm) {
+      throw new SpaceError('last_person', 'Deleting this project removes it for everyone, with all its posts and invites. Confirm to go ahead.');
+    }
+    const count = await files.countFiles(p.id);
+    if (count > 0 && Number(confirmFiles) !== count) {
+      throw new SpaceError('has_files', `This project holds ${count} file${count === 1 ? '' : 's'}. Deleting it deletes them and every version of them. Download them first, or confirm the number.`);
+    }
+    const objects = await store.objectsFor(p.id);
+    await store.deleteProject(p.id);
+    await files.removeObjects(objects);
+    return { project: p.id, left: ids.sort(), deleted: true };
   }
 
   // ---- what is shared by everything on a board ---------------------------
@@ -365,7 +407,7 @@ export function createSpace({ store, blobs = null, now = () => Date.now(), optio
 
   return {
     listProjects, createProject, inboxHead, checkInbox, listChangesSince, markSeen, post,
-    invite, listInvites, acceptInvite, declineInvite, cancelInvite, leaveProject, joinAgent,
+    invite, listInvites, acceptInvite, declineInvite, cancelInvite, leaveProject, deleteProject, transferOwner, joinAgent,
     ...board.tools,
     ...files.tools,
     saveFile,
