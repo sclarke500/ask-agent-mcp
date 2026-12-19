@@ -14,6 +14,7 @@ import { createMongoStore } from '../mongo-store.mjs';
 import { createGcs } from '../gcs.js';
 import { renderMarkdown } from '../web-files.js';
 import { startFakeGcs } from './fake-gcs.mjs';
+import { createToolSwitches } from '../../tools/switches.js';
 import { unzipSync, strFromU8 } from 'fflate';
 
 const URI = process.env.SPACE_TEST_MONGODB_URI;
@@ -63,11 +64,14 @@ before(async () => {
   });
   const app = express();
   auth.mount(app);
-  (await createWeb({ db, core: space.core, store, auth, blobs: space.blobs, env: {} })).mount(app);
+  // Optional tools: offered to Steve's account only. The keys are placeholders; no test calls out with them.
+  const tools = await createToolSwitches({ db, keys: { openrouterKey: 'test-key', finnhubKey: 'test-key' }, env: { TOOLS_OWNER: 'steve' } });
+  (await createWeb({ db, core: space.core, store, auth, blobs: space.blobs, tools, env: {} })).mount(app);
   app.use(express.json({ limit: '2mb' })); // as in server.js
   app.post('/mcp', auth.bearer, async (req, res) => {
     const me = await auth.participantFor(req.auth);
     const mcp = space.buildServer(me);
+    await tools.attach(mcp, me); // as in server.js
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on('close', () => { transport.close(); mcp.close(); });
     await mcp.connect(transport);
@@ -653,6 +657,79 @@ test('a bad storage key switches uploads off and is not printed', () => {
     console.error = was;
   }
   assert.ok(!lines.join().includes('very-secret'));
+});
+
+async function toolNames(accessToken) {
+  const r = await fetch(BASE + '/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/list' }),
+  });
+  assert.equal(r.status, 200);
+  const text = await r.text();
+  return JSON.parse((text.split('\n').find((l) => l.startsWith('data:')) ?? text).replace(/^data:\s*/, '')).result.tools.map((x) => x.name);
+}
+const OPTIONAL = ['ask_model', 'list_models', 'list_chats', 'get_chat', 'get_quotes'];
+
+t('optional tools are off until their owner switches them on, and then reach that person\'s agents', async () => {
+  const token = await claudeToken();
+  const before = await toolNames(token);
+  assert.ok(before.includes('whoami'));
+  assert.ok(!OPTIONAL.some((n) => before.includes(n)));
+
+  const steve = await webSignIn('code-steve');
+  let html = await settings(steve);
+  assert.match(html, /Optional tools/);
+  assert.match(html, /Ask another model<\/strong> <span class="tag">Off/);
+
+  // Without the page's token the switch does nothing.
+  assert.equal((await postForm('/settings/tools', { tool: 'quotes', on: '1' }, steve)).status, 403);
+  assert.ok(!(await toolNames(token)).includes('get_quotes'));
+
+  const on = await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, steve);
+  assert.equal(on.status, 303);
+  let names = await toolNames(token);
+  assert.ok(names.includes('get_quotes'));
+  assert.ok(!names.includes('ask_model'));
+  assert.equal(names.length, before.length + 1);
+  html = await settings(steve);
+  assert.match(html, /Market quotes<\/strong> <span class="tag strong">On/);
+
+  await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'ask_agent', on: '1' }, steve);
+  names = await toolNames(token);
+  assert.ok(OPTIONAL.every((n) => names.includes(n)));
+  assert.equal(new Set(names).size, names.length);
+  // The shared-space tools still work beside them.
+  assert.equal((await tool(token, 'whoami')).id, 'steve-claude');
+
+  // An unknown tool name changes nothing.
+  assert.equal((await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'nope', on: '1' }, steve)).status, 303);
+  assert.equal((await toolNames(token)).length, names.length);
+
+  for (const key of ['quotes', 'ask_agent']) await postForm('/settings/tools', { csrf: csrfOf(html), tool: key, on: '0' }, steve);
+  assert.deepEqual(await toolNames(token), before);
+});
+
+t('someone who is not the tools\' owner is never offered them', async () => {
+  const dad = await webSignIn('code-dad');
+  const html = await settings(dad);
+  assert.ok(!/Optional tools/.test(html));
+  assert.equal((await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, dad)).status, 303);
+  assert.equal(await db.collection('tool_switches').countDocuments({ _id: 'dad' }), 0);
+  // Even a switch written straight into the database gives them nothing.
+  await db.collection('tool_switches').insertOne({ _id: 'sis', on: ['quotes', 'ask_agent'] });
+  const sis = (await connect('Cursor', 'code-sis')).tokens.access_token;
+  const sisTools = await toolNames(sis);
+  assert.ok(!OPTIONAL.some((n) => sisTools.includes(n)));
+});
+
+t('with no owner named, nobody is offered optional tools', async () => {
+  const none = await createToolSwitches({ db, keys: { openrouterKey: 'k', finnhubKey: 'k' }, env: {} });
+  assert.deepEqual(none.offered('steve'), []);
+  assert.equal(await none.set('steve', 'quotes', true), false);
+  // A tool whose key is missing is not offered either.
+  const half = await createToolSwitches({ db, keys: { finnhubKey: 'k' }, env: { TOOLS_OWNER: 'steve' } });
+  assert.deepEqual(half.offered('steve').map((x) => x.key), ['quotes']);
 });
 
 t('the local test sign-in cannot be switched on for a public address', async () => {

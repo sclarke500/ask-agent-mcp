@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="body"><path d="M112 176 L400 176 Q424 176 430 198 L470 396 Q476 444 428 444 L84 444 Q36 444 42 396 L82 198 Q88 176 112 176 Z"/></clipPath>
+  </defs>
+  <!-- console body, slightly tapered like the Loud console -->
+  <path d="M112 176 L400 176 Q424 176 430 198 L470 396 Q476 444 428 444 L84 444 Q36 444 42 396 L82 198 Q88 176 112 176 Z"
+        fill="#0B86A3" stroke="#041C34" stroke-width="14" stroke-linejoin="round"/>
+  <!-- sloped top deck -->
+  <g clip-path="url(#body)">
+    <rect x="0" y="0" width="512" height="272" fill="#16AEC8"/>
+    <rect x="0" y="404" width="512" height="108" fill="#075E78"/>
+  </g>
+  <line clip-path="url(#body)" x1="30" y1="272" x2="482" y2="272" stroke="#041C34" stroke-width="10"/>
+  <line clip-path="url(#body)" x1="30" y1="404" x2="482" y2="404" stroke="#041C34" stroke-width="8" opacity="0.9"/>
+  <path d="M112 176 L400 176 Q424 176 430 198 L470 396 Q476 444 428 444 L84 444 Q36 444 42 396 L82 198 Q88 176 112 176 Z"
+        fill="none" stroke="#041C34" stroke-width="14" stroke-linejoin="round"/>
+  <!-- lever slot plates on the deck -->
+  <rect x="118" y="192" width="120" height="66" rx="12" fill="#06263F" stroke="#F6EBC8" stroke-width="10"/>
+  <rect x="274" y="192" width="120" height="66" rx="12" fill="#06263F" stroke="#F6EBC8" stroke-width="10"/>
+  <!-- left lever: tall, cranked up/forward -->
+  <g transform="rotate(-9 178 240)">
+    <rect x="161" y="84" width="34" height="164" rx="13" fill="#F6EBC8" stroke="#041C34" stroke-width="10"/>
+    <rect x="149" y="76" width="58" height="22" rx="9" fill="#C9211F" stroke="#041C34" stroke-width="9"/>
+    <circle cx="178" cy="54" r="46" fill="#E42C2C" stroke="#041C34" stroke-width="10"/>
+    <ellipse cx="161" cy="38" rx="13" ry="8" transform="rotate(-35 161 38)" fill="#FFFFFF" opacity="0.8"/>
+  </g>
+  <!-- right lever: lower, pulled back -->
+  <g transform="rotate(7 334 240)">
+    <rect x="317" y="150" width="34" height="100" rx="13" fill="#F6EBC8" stroke="#041C34" stroke-width="10"/>
+    <rect x="305" y="142" width="58" height="22" rx="9" fill="#D08F14" stroke="#041C34" stroke-width="9"/>
+    <circle cx="334" cy="120" r="46" fill="#ECAC24" stroke="#041C34" stroke-width="10"/>
+    <ellipse cx="317" cy="104" rx="13" ry="8" transform="rotate(-35 317 104)" fill="#FFFFFF" opacity="0.8"/>
+  </g>
+</svg>

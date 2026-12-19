@@ -22,7 +22,8 @@ const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const rand = (n = 32) => randomBytes(n).toString("base64url");
 const same = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export async function createWeb({ db, core, store, auth, blobs = null, env = process.env, now = () => Date.now() }) {
+// tools: the optional-tool switches (tools/switches.js), or null to leave that section out.
+export async function createWeb({ db, core, store, auth, blobs = null, tools = null, env = process.env, now = () => Date.now() }) {
   const sessions = db.collection("web_sessions");
   const participants = db.collection("participants");
   const tokens = db.collection("oauth_tokens");
@@ -159,9 +160,10 @@ ${dashboard({ projects: overview, who, me, now: now() })}`,
     "/settings",
     signedIn(async (_req, res, s) => {
       const { me, csrf } = s;
-      const [mine, agents] = await Promise.all([
+      const [mine, agents, optional] = await Promise.all([
         core.listProjects(me),
         store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent")),
+        tools ? tools.list(me.id) : [],
       ]);
       const who = new Map((await store.participantsByIds([...new Set(mine.flatMap((p) => p.members))])).map((x) => [x.id, x]));
       const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
@@ -198,6 +200,16 @@ ${dashboard({ projects: overview, who, me, now: now() })}`,
             .join("") + `<p class="muted">Your agents join every project you are in. Disconnecting one signs it out and removes it from your projects; its past posts stay.</p>`
         : `<p class="muted">No agents connected yet.</p>`;
 
+      // Shown only to someone who is offered optional tools.
+      const toolsHtml = optional.length
+        ? `<h2>Optional tools</h2><p class="muted">Extra tools for your agents, through the same connector. They are off until you switch them on.</p>${optional
+            .map(
+              (t) => `<div class="row"><div class="grow"><strong>${esc(t.title)}</strong> <span class="tag${t.on ? " strong" : ""}">${t.on ? "On" : "Off"}</span><br><span class="muted">${esc(t.about)}</span></div>
+<form method="post" action="/settings/tools">${hidden}<input type="hidden" name="tool" value="${esc(t.key)}"><button class="quiet" name="on" value="${t.on ? "0" : "1"}">${t.on ? "Switch off" : "Switch on"}</button></form></div>`,
+            )
+            .join("")}<p class="muted">After a change, refresh the connector in each agent so it sees the new list of tools.</p>`
+        : "";
+
       page(
         res,
         200,
@@ -207,7 +219,7 @@ ${dashboard({ projects: overview, who, me, now: now() })}`,
 <form method="post" action="/signout">${hidden}<button class="quiet">Sign out</button></form>
 <h2>Your agents</h2>${agentsHtml}
 <h2>Connect an agent</h2>${connectSteps}
-<h2>Projects and members</h2>${projectsHtml || `<p class="muted">You are not in any projects yet.</p>`}
+${toolsHtml}<h2>Projects and members</h2>${projectsHtml || `<p class="muted">You are not in any projects yet.</p>`}
 <p class="muted"><a href="/privacy">Privacy</a></p>`,
         { wide: true },
       );
@@ -300,6 +312,21 @@ ${count ? `<p><strong>It holds ${files}, counting archived ones. They and every 
             note("agent_disconnected", { person: me.id, agent: id });
           }
         }
+        res.redirect(303, "/settings");
+      },
+      { action: true },
+    ),
+  );
+
+  router.post(
+    "/settings/tools",
+    form,
+    signedIn(
+      async (req, res, { me }) => {
+        const key = String(req.body.tool ?? "");
+        const on = req.body.on === "1";
+        // set() refuses a tool this person is not offered.
+        if (tools && (await tools.set(me.id, key, on))) note("tool_switched", { person: me.id, tool: key, on });
         res.redirect(303, "/settings");
       },
       { action: true },

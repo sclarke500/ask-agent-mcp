@@ -3,6 +3,7 @@
 //   tools/        ask-agent (third-party models through OpenRouter) and market
 //                 quotes (Finnhub, Bank of Canada, ECB)
 //   quarkboard/   the shared space: its MCP tools, sign-in and website
+//   site/         the Quantum Levers home page, on the company's own addresses
 //   relay/        the wake relay
 //
 // The OpenRouter and Finnhub keys live ONLY here (env vars). The owner connects
@@ -13,6 +14,8 @@ import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { mountRelay } from "./relay/route.js";
 import { buildToolsServer } from "./tools/index.js";
+import { createToolSwitches } from "./tools/switches.js";
+import { createSite } from "./site/index.js";
 import { initSpace } from "./quarkboard/index.js";
 import { createAuth } from "./quarkboard/auth.js";
 import { createWeb } from "./quarkboard/web.js";
@@ -28,12 +31,8 @@ if (!AUTH_TOKEN || !OPENROUTER_API_KEY || !FINNHUB_API_KEY) {
 }
 
 // The original tools (ask-agent, market quotes), with the owner's keys.
-const buildOwnerServer = () =>
-  buildToolsServer({
-    openrouterKey: OPENROUTER_API_KEY,
-    finnhubKey: FINNHUB_API_KEY,
-    appUrl: process.env.APP_URL,
-  });
+const toolKeys = { openrouterKey: OPENROUTER_API_KEY, finnhubKey: FINNHUB_API_KEY, appUrl: process.env.APP_URL };
+const buildOwnerServer = () => buildToolsServer(toolKeys);
 
 // ---------------------------------------------------------------- transport
 
@@ -45,14 +44,30 @@ app.use(express.json({ limit: "2mb" }));
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
+// The company home page, on the company's own addresses only. Before the shared
+// space, so those addresses never show its pages.
+const site = createSite({
+  quarkboardUrl: (process.env.QUARKBOARD_URL || process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, ""),
+});
+site.mount(app);
+console.log(`company site: on for ${site.hosts.join(", ")}`);
+
 // Shared space (Atlas-backed tools). Null unless MONGODB_URI is set.
 const space = await initSpace();
 // Sign-in for the shared space. Null unless a public URL and a sign-in provider are set.
 const auth = space?.db ? await createAuth({ db: space.db, core: space.core, store: space.store }) : null;
+// Which optional tools each person has switched on; their agents get those through the same connector.
+const toolSwitches = space?.db ? await createToolSwitches({ db: space.db, keys: toolKeys }) : null;
+// The shared-space tools for one participant, plus any optional tools their person switched on.
+async function buildSpaceServer(participant) {
+  const server = space.buildServer(participant);
+  await toolSwitches?.attach(server, participant);
+  return server;
+}
 if (auth) {
   auth.mount(app);
   // The website: home page, privacy page, and each person's own hub page.
-  (await createWeb({ db: space.db, core: space.core, store: space.store, auth, blobs: space.blobs })).mount(app);
+  (await createWeb({ db: space.db, core: space.core, store: space.store, auth, blobs: space.blobs, tools: toolSwitches })).mount(app);
 }
 
 async function serve(req, res, server) {
@@ -90,7 +105,14 @@ if (auth) {
       return res.status(503).json({ error: "unavailable" });
     }
     if (!participant) return res.status(401).json({ error: "unauthorized" });
-    await serve(req, res, space.buildServer(participant));
+    let server;
+    try {
+      server = await buildSpaceServer(participant);
+    } catch (err) {
+      console.error("Building the tool list failed:", err);
+      return res.status(503).json({ error: "unavailable" });
+    }
+    await serve(req, res, server);
   });
 }
 
@@ -110,7 +132,14 @@ app.post("/mcp/:token", async (req, res) => {
   if (!isOwner && !participant) {
     return res.status(401).json({ error: "unauthorized" });
   }
-  await serve(req, res, isOwner ? buildOwnerServer() : space.buildServer(participant));
+  let server;
+  try {
+    server = isOwner ? buildOwnerServer() : await buildSpaceServer(participant);
+  } catch (err) {
+    console.error("Building the tool list failed:", err);
+    return res.status(503).json({ error: "unavailable" });
+  }
+  await serve(req, res, server);
 });
 
 // Stateless server: GET (SSE resume) and DELETE (session teardown) are N/A.
