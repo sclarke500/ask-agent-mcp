@@ -20,6 +20,7 @@ const ASSETS = {
   "apple-touch-icon.png": "image/png",
   "og-image.png": "image/png",
   "qb-favicon.svg": "image/svg+xml",
+  "mark-dark.svg": "image/svg+xml",
 };
 
 const HEADERS = {

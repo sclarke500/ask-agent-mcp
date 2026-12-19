@@ -40,8 +40,11 @@ const ask = (host, path, method = 'GET', cookie = '') =>
 test('signed in, the front page shows the name, the account and sign out', async () => {
   const r = await ask('site.test', '/', 'GET', 's=ok');
   const html = r.body.toString();
-  assert.match(html, /class="name">Ada &lt;b&gt;<\/span><\/a>\s*<a href="\/account">Account<\/a>\s*<form method="post" action="\/signout"><input type="hidden" name="csrf" value="tok123">/);
-  assert.match(html, /<a class="logo" href="\/"><svg role="img" aria-label="Quantum Levers"/);
+  // The name opens a small menu holding the account and sign out.
+  assert.match(html, /<details class="user"><summary[^>]*><span class="who"[^>]*>A&lt;<\/span><span class="name">Ada &lt;b&gt;<\/span><\/summary>\s*<div class="menu"><a href="\/account">Account<\/a>\s*<form method="post" action="\/signout"><input type="hidden" name="csrf" value="tok123"><button>Sign out<\/button>/);
+  assert.ok(!/<nav[^>]*>[\s\S]*href="\/quarkboard"[\s\S]*<\/nav>/.test(html), 'no Quarkboard link in the bar');
+  // The logo is the colour mark with the name on two rows.
+  assert.match(html, /<a class="logo" href="\/"><picture><source srcset="\/assets\/mark-dark\.svg"[^>]*><img src="\/assets\/favicon\.svg"[^>]*><\/picture><svg role="img" aria-label="Quantum Levers"/);
   assert.ok(!html.includes('class="section"'), 'no section name on the company page');
   assert.ok(!html.includes('/signin/web'));
   // Signed in it is the logo beside the ways in, with no explainer.
@@ -81,7 +84,7 @@ test('the logo files are served, and nothing else is', async () => {
   assert.equal(jpg.headers['content-type'], 'image/jpeg');
   assert.ok(jpg.body.length > 10000);
   assert.match((await ask('site.test', '/assets/favicon.svg')).headers['content-type'], /image\/svg\+xml/);
-  for (const [path, type] of [['/favicon.ico', 'image/x-icon'], ['/assets/favicon.ico', 'image/x-icon'], ['/assets/apple-touch-icon.png', 'image/png'], ['/assets/og-image.png', 'image/png']]) {
+  for (const [path, type] of [['/favicon.ico', 'image/x-icon'], ['/assets/favicon.ico', 'image/x-icon'], ['/assets/apple-touch-icon.png', 'image/png'], ['/assets/og-image.png', 'image/png'], ['/assets/mark-dark.svg', 'image/svg+xml']]) {
     const r = await ask('site.test', path);
     assert.equal(r.status, 200, path);
     assert.equal(r.headers['content-type'], type);

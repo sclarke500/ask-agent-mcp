@@ -330,7 +330,7 @@ t('a person with no agent can sign in on the website and accept an invite there'
   let html = await home(dad);
   assert.match(html, /<header class="top">[\s\S]*class="name">Dad</);
   // Quarkboard is a section of the company's site: the company logo, then its name.
-  assert.match(html, /<a class="logo" href="\/"><svg[^>]*aria-label="Quantum Levers"[\s\S]*?<\/svg>\s*<\/a><span class="sep"[^>]*><\/span><a class="section" href="\/quarkboard">Quarkboard<\/a>/);
+  assert.match(html, /<a class="logo" href="\/">[\s\S]*?aria-label="Quantum Levers"[\s\S]*?<\/a><span class="sep"[^>]*><\/span><a class="section" href="\/quarkboard"><img src="\/assets\/qb-favicon\.svg"[^>]*><svg role="img" aria-label="Quarkboard"/);
   assert.ok(!(await settings(dad)).includes('class="section"'), 'the account page is the company\'s');
   assert.match(html, /href="\/account"/);
   assert.ok(!html.includes('dad@example.com'), 'account details are on the settings page');
@@ -644,7 +644,7 @@ t('a PDF and an image are uploaded, come back the same, and go into the export',
   const steve = await webSignIn('code-steve');
   const view = await get(`/quarkboard/board/${p}/file/${logo.id}`, steve);
   assert.match(view.headers.get('content-security-policy'), /img-src 'self' http:\/\/127\.0\.0\.1:3208$/);
-  const src = /<img src="([^"]+)"/.exec(await view.text())[1].replaceAll('&amp;', '&');
+  const src = /<p><img src="([^"]+)"/.exec(await view.text())[1].replaceAll('&amp;', '&');
   assert.deepEqual(Buffer.from(await (await fetch(src)).arrayBuffer()), png2);
 
   const zip = unzipSync(new Uint8Array(await (await get(`/quarkboard/board/${p}/export`, steve)).arrayBuffer()));
