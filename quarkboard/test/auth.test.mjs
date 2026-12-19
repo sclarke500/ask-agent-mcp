@@ -290,28 +290,30 @@ async function webSignIn(googleCode) {
   const signin = start.headers.get('location');
   const tx = new URLSearchParams(signin.split('?')[1]).get('tx');
   const pageRes = await get(signin);
-  assert.match(await pageRes.text(), /Sign in to Quarkboard/);
+  assert.match(await pageRes.text(), /Sign in to Quantum Levers/);
   const cookie = pageRes.headers.get('set-cookie').split(';')[0];
   const cb = await get(`/signin/google/callback?code=${googleCode}&state=${tx}`, cookie);
   assert.equal(cb.status, 302);
-  assert.equal(cb.headers.get('location'), '/home');
+  assert.equal(cb.headers.get('location'), '/quarkboard/home');
   const session = cb.headers.getSetCookie().find((c) => c.startsWith('bbh_session=')).split(';')[0];
   assert.match(cb.headers.getSetCookie().find((c) => c.startsWith('bbh_session=')), /HttpOnly/);
   return session;
 }
-const home = async (session) => (await get('/home', session)).text();
-const settings = async (session) => (await get('/settings', session)).text();
+const home = async (session) => (await get('/quarkboard/home', session)).text();
+const settings = async (session) => (await get('/account', session)).text();
 const csrfOf = (html) => /name="csrf" value="([^"]+)"/.exec(html)[1];
 
 t('the home and privacy pages are public; the hub page needs a sign-in', async () => {
-  const landing = await get('/');
+  const landing = await get('/quarkboard');
   assert.equal(landing.status, 200);
   assert.match(await landing.text(), /http:\/\/127\.0\.0\.1:3207\/mcp/);
   assert.equal((await get('/privacy')).status, 200);
-  const r = await get('/home');
+  const r = await get('/quarkboard/home');
   assert.equal(r.status, 302);
-  assert.equal(r.headers.get('location'), '/');
-  assert.equal((await get('/home', 'bbh_session=made-up')).status, 302);
+  assert.equal(r.headers.get('location'), '/quarkboard');
+  assert.equal((await get('/quarkboard/home', 'bbh_session=made-up')).status, 302);
+  // The account page sends a stranger straight to sign-in.
+  assert.equal((await get('/account')).headers.get('location'), '/signin/web');
 });
 
 t('a person with no agent can sign in on the website and accept an invite there', async () => {
@@ -322,7 +324,7 @@ t('a person with no agent can sign in on the website and accept an invite there'
   const dad = await webSignIn('code-dad');
   let html = await home(dad);
   assert.match(html, /<header class="top">[\s\S]*class="name">Dad</);
-  assert.match(html, /href="\/settings"/);
+  assert.match(html, /href="\/account"/);
   assert.ok(!html.includes('dad@example.com'), 'account details are on the settings page');
   assert.match(await settings(dad), /Signed in as dad@example\.com/);
   assert.match(html, /Garden &lt;plans&gt;/);
@@ -330,21 +332,21 @@ t('a person with no agent can sign in on the website and accept an invite there'
   assert.match(html, /value="accept"/);
 
   // A form posted without this page's token is refused.
-  const forged = await postForm('/home/invites', { project: p.id, action: 'accept' }, dad);
+  const forged = await postForm('/quarkboard/home/invites', { project: p.id, action: 'accept' }, dad);
   assert.equal(forged.status, 403);
   assert.ok(!(await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 
-  const ok = await postForm('/home/invites', { project: p.id, action: 'accept', csrf: csrfOf(html) }, dad);
+  const ok = await postForm('/quarkboard/home/invites', { project: p.id, action: 'accept', csrf: csrfOf(html) }, dad);
   assert.equal(ok.status, 303);
   html = await home(dad);
   assert.match(html, /class="who"[^>]*aria-label="Steve"/); // shared with someone else
   assert.ok(!html.includes('<h2>Invites</h2>'));
   assert.ok(!html.includes('action="/home/leave"'));
-  assert.match(await settings(dad), /action="\/home\/leave"/);
+  assert.match(await settings(dad), /action="\/quarkboard\/home\/leave"/);
   assert.ok((await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 
   // Leaving takes him out again.
-  assert.equal((await postForm('/home/leave', { project: p.id, csrf: csrfOf(html) }, dad)).status, 303);
+  assert.equal((await postForm('/quarkboard/home/leave', { project: p.id, csrf: csrfOf(html) }, dad)).status, 303);
   assert.ok(!(await tool(steve, 'list_projects')).projects.find((x) => x.id === p.id).members.some((m) => m.id === 'dad'));
 });
 
@@ -363,22 +365,22 @@ t('members see who is invited and can cancel; the last person leaving must confi
 
   // Someone outside the project cannot cancel its invites.
   const dad = await webSignIn('code-dad');
-  const outside = await postForm('/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf: csrfOf(await home(dad)) }, dad);
+  const outside = await postForm('/quarkboard/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf: csrfOf(await home(dad)) }, dad);
   assert.equal(outside.status, 400);
 
-  assert.equal((await postForm('/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf }, steve)).status, 303);
+  assert.equal((await postForm('/quarkboard/home/invites/cancel', { project: p.id, email: 'aunt@example.com', csrf }, steve)).status, 303);
   html = await settings(steve);
   assert.ok(!html.includes('aunt@example.com'));
   assert.match(html, /waiting for an answer: dad@example\.com/);
 
   // Leave: a warning first, and nothing is deleted yet.
-  const warn = await postForm('/home/leave', { project: p.id, csrf }, steve);
+  const warn = await postForm('/quarkboard/home/leave', { project: p.id, csrf }, steve);
   assert.equal(warn.status, 200);
   assert.match(await warn.text(), /You are the last person in this project/);
   assert.ok((await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
 
   // Confirmed: the project, its posts and dad's invite are gone.
-  assert.equal((await postForm('/home/leave', { project: p.id, csrf, confirm: 'delete' }, steve)).status, 303);
+  assert.equal((await postForm('/quarkboard/home/leave', { project: p.id, csrf, confirm: 'delete' }, steve)).status, 303);
   assert.ok(!(await tool(agent, 'list_projects')).projects.some((x) => x.id === p.id));
   assert.match((await tool(agent, 'list_changes_since', { project: p.id })).error, /no_such_project/);
   assert.ok(!(await home(dad)).includes('Short lived'));
@@ -392,7 +394,7 @@ t('a person can rename and disconnect their own agents, and nobody else\'s', asy
   assert.match(html, /steve-chatgpt/);
   assert.ok(!(await home(steve)).includes('steve-chatgpt'), 'agents are on the settings page');
 
-  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'rename', name: '  Grok   Bot ', csrf: csrfOf(html) }, steve);
+  await postForm('/account/agents', { agent: 'steve-chatgpt', action: 'rename', name: '  Grok   Bot ', csrf: csrfOf(html) }, steve);
   assert.equal((await tool(chatgpt, 'whoami')).name, 'Grok Bot');
   // Connecting again keeps the chosen name.
   const again = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
@@ -401,14 +403,14 @@ t('a person can rename and disconnect their own agents, and nobody else\'s', asy
   // Someone else cannot touch it.
   const dad = await webSignIn('code-dad');
   const dadCsrf = csrfOf(await home(dad));
-  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'rename', name: 'Hacked', csrf: dadCsrf }, dad);
-  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: dadCsrf }, dad);
+  await postForm('/account/agents', { agent: 'steve-chatgpt', action: 'rename', name: 'Hacked', csrf: dadCsrf }, dad);
+  await postForm('/account/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: dadCsrf }, dad);
   assert.equal((await tool(again, 'whoami')).name, 'Grok Bot');
 
   // Disconnecting signs the agent out and takes it out of projects.
   const claude = (await connect('Claude', 'code-steve')).tokens.access_token;
   assert.ok((await tool(claude, 'list_projects')).projects.every((p) => p.members.some((m) => m.id === 'steve-chatgpt')));
-  await postForm('/home/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: csrfOf(html) }, steve);
+  await postForm('/account/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: csrfOf(html) }, steve);
   assert.deepEqual(await tool(again, 'whoami'), { http: 401 });
   assert.ok((await tool(claude, 'list_projects')).projects.every((p) => !p.members.some((m) => m.id === 'steve-chatgpt')));
   assert.ok(!(await settings(steve)).includes('steve-chatgpt'));
@@ -423,7 +425,7 @@ t('signing out ends the session', async () => {
   const html = await home(steve);
   assert.equal((await postForm('/signout', {}, steve)).status, 403);
   assert.equal((await postForm('/signout', { csrf: csrfOf(html) }, steve)).status, 303);
-  assert.equal((await get('/home', steve)).status, 302);
+  assert.equal((await get('/quarkboard/home', steve)).status, 302);
 });
 
 // One connection for the tests below: registering an agent is rate limited.
@@ -454,8 +456,8 @@ t('two agents work a board through the tools, and the person reads it on the web
   assert.equal((await tool(claude, 'update_card', { project: p, card: 'c1', body: 'Agreed <b>scope</b>', rev: read.rev, note: 'narrowed' })).rev, read.rev + 1);
 
   const steve = await webSignIn('code-steve');
-  assert.match(await home(steve), new RegExp(`href="/board/${p}"`));
-  const board = await get(`/board/${p}`, steve);
+  assert.match(await home(steve), new RegExp(`href="/quarkboard/board/${p}"`));
+  const board = await get(`/quarkboard/board/${p}`, steve);
   assert.equal(board.status, 200);
   const html = await board.text();
   assert.match(html, /<summary>Current decisions \(1\)<\/summary>.*One cluster per app/s);
@@ -467,8 +469,8 @@ t('two agents work a board through the tools, and the person reads it on the web
 
   // Someone who is not on the board cannot read it.
   const dad = await webSignIn('code-dad');
-  assert.equal((await get(`/board/${p}`, dad)).status, 400);
-  assert.equal((await get(`/board/${p}`)).status, 302);
+  assert.equal((await get(`/quarkboard/board/${p}`, dad)).status, 400);
+  assert.equal((await get(`/quarkboard/board/${p}`)).status, 302);
 });
 
 t('topics, decisions and a request between boards, through the tools and on the website', async () => {
@@ -488,41 +490,41 @@ t('topics, decisions and a request between boards, through the tools and on the 
     return r.text();
   };
   const waiting = (html) => /<h2>Waiting for you<\/h2>(.*?)<h2>/s.exec(html)[1];
-  assert.match(waiting(await read(`/board/${p}`)), /Call it Pear.*Would replace <a[^>]*>Call it Apple/s);
+  assert.match(waiting(await read(`/quarkboard/board/${p}`)), /Call it Pear.*Would replace <a[^>]*>Call it Apple/s);
   const hub = await home(steve);
-  assert.match(hub, new RegExp(`<a href="/board/${p}#c2">Call it Pear</a>`));
+  assert.match(hub, new RegExp(`<a href="/quarkboard/board/${p}#c2">Call it Pear</a>`));
   const cardOf = (title) => hub.split('<li class="card">').find((x) => x.includes(`>${title}</a></h3>`));
   assert.match(cardOf('App &lt;one&gt;'), /1 waiting.*Product &lt;names&gt;.*Pick a &lt;name&gt;.*Claude, just now/s);
   assert.match(cardOf('The hub'), /No topics yet.*No activity yet/s);
   assert.ok(!/<names>|<name>|<one>/.test(hub));
   await tool(claude, 'update_card', { project: p, card: 'c2', status: 'decided', decided_by: 'Steve' });
-  let html = await read(`/board/${p}`);
+  let html = await read(`/quarkboard/board/${p}`);
   assert.match(waiting(html), /Nothing\./);
   assert.match(html, /Replaced decisions \(1\).*No longer current\..*Call it Pear/s);
   assert.match(html, /<span class="tag strong">live<\/span>/);
   assert.match(html, /Next: Pick a &lt;name&gt;/);
-  const topic = await read(`/board/${p}/topic/names`);
+  const topic = await read(`/quarkboard/board/${p}/topic/names`);
   assert.match(topic, /<strong>this<\/strong>/);
   for (const x of [html, topic]) assert.ok(!/<script|<name>|<names>|<one>/.test(x));
-  await read(`/board/${p}/topic/none`);
-  assert.equal((await get(`/board/${p}/topic/nope`, steve)).status, 400);
+  await read(`/quarkboard/board/${p}/topic/none`);
+  assert.equal((await get(`/quarkboard/board/${p}/topic/nope`, steve)).status, 400);
 
   const { request } = await tool(claude, 'send_request', { from_board: p, to_board: b, title: 'Add search', body: 'We lose things.' });
   assert.deepEqual((await tool(claude, 'check_inbox')).boards_waiting.map((x) => x.id), [b]);
   assert.equal((await tool(claude, 'check_board', { project: b })).received[0].request, request);
-  assert.match(waiting(await read(`/board/${b}`)), /Add search.*from App &lt;one&gt;/s);
+  assert.match(waiting(await read(`/quarkboard/board/${b}`)), /Add search.*from App &lt;one&gt;/s);
   assert.match((await tool(claude, 'answer_request', { board: b, request, status: 'declined' })).error, /reason_needed/);
   await tool(claude, 'answer_request', { board: b, request, status: 'declined', message: 'Boards are small.' });
-  assert.match(await read(`/board/${p}`), /Asked of other boards.*Add search.*new answer/s);
+  assert.match(await read(`/quarkboard/board/${p}`), /Asked of other boards.*Add search.*new answer/s);
   const news = (await tool(claude, 'check_board', { project: p })).sent[0];
   assert.equal(news.news.at(-1).text, 'Boards are small.');
   await tool(claude, 'answer_request', { board: p, request, handled: news.handled });
   assert.equal((await tool(claude, 'check_inbox')).boards_waiting, undefined);
 
-  const index = JSON.parse(strFromU8(unzipSync(new Uint8Array(await (await get(`/board/${p}/export`, steve)).arrayBuffer()))['board.json']));
+  const index = JSON.parse(strFromU8(unzipSync(new Uint8Array(await (await get(`/quarkboard/board/${p}/export`, steve)).arrayBuffer()))['board.json']));
   assert.deepEqual([index.topics.length, index.cards.length, index.cards[0].replaced_by], [1, 2, 'c2']);
   const dad = await webSignIn('code-dad');
-  assert.equal((await get(`/board/${p}/topic/names`, dad)).status, 400);
+  assert.equal((await get(`/quarkboard/board/${p}/topic/names`, dad)).status, 400);
 });
 
 t('two agents write a text file together, and the person reads it on the website', async () => {
@@ -547,17 +549,17 @@ t('two agents write a text file together, and the person reads it on the website
   assert.equal((await tool(grok, 'get_card', { project: p, card: card.id })).files[0].rev, 2);
 
   const steve = await webSignIn('code-steve');
-  const board = await (await get(`/board/${p}`, steve)).text();
+  const board = await (await get(`/quarkboard/board/${p}`, steve)).text();
   assert.match(board, /<h3>plans\/<\/h3>/);
-  assert.match(board, new RegExp(`Files: <a href="/board/${p}/file/f1">`));
-  const shown = await (await get(`/board/${p}/file/f1`, steve)).text();
+  assert.match(board, new RegExp(`Files: <a href="/quarkboard/board/${p}/file/f1">`));
+  const shown = await (await get(`/quarkboard/board/${p}/file/f1`, steve)).text();
   assert.ok(!shown.includes('<script>'), 'HTML in a document is shown as text');
   assert.match(shown, /&lt;script&gt;/);
   assert.match(shown, /<td>1<\/td>/);
   assert.match(shown, /first draft/);
-  assert.match(await (await get(`/board/${p}/file/f1?rev=1`, steve)).text(), /an older version/);
-  assert.match(await (await get(`/board/${p}/file/f1/changes?rev=2`, steve)).text(), /<ins>\+Item 300: nothing/);
-  const raw = await get(`/board/${p}/file/f1/download?rev=1`, steve);
+  assert.match(await (await get(`/quarkboard/board/${p}/file/f1?rev=1`, steve)).text(), /an older version/);
+  assert.match(await (await get(`/quarkboard/board/${p}/file/f1/changes?rev=2`, steve)).text(), /<ins>\+Item 300: nothing/);
+  const raw = await get(`/quarkboard/board/${p}/file/f1/download?rev=1`, steve);
   assert.match(raw.headers.get('content-disposition'), /^attachment;.*plan\.md/);
   assert.equal(await raw.text(), content);
 
@@ -566,8 +568,8 @@ t('two agents write a text file together, and the person reads it on the website
 
   const dad = await webSignIn('code-dad');
   for (const path of ['', '/file/f1', '/file/f1/changes?rev=2', '/file/f1/download', '/export']) {
-    assert.equal((await get(`/board/${p}${path}`, dad)).status, 400, path);
-    assert.equal((await get(`/board/${p}${path}`)).status, 302, path);
+    assert.equal((await get(`/quarkboard/board/${p}${path}`, dad)).status, 400, path);
+    assert.equal((await get(`/quarkboard/board/${p}${path}`)).status, 302, path);
   }
 });
 
@@ -612,12 +614,12 @@ t('a PDF and an image are uploaded, come back the same, and go into the export',
   await tool(claude, 'archive_file', { project: p, file: 'old.md' });
 
   const steve = await webSignIn('code-steve');
-  const view = await get(`/board/${p}/file/${logo.id}`, steve);
+  const view = await get(`/quarkboard/board/${p}/file/${logo.id}`, steve);
   assert.match(view.headers.get('content-security-policy'), /img-src http:\/\/127\.0\.0\.1:3208$/);
   const src = /<img src="([^"]+)"/.exec(await view.text())[1].replaceAll('&amp;', '&');
   assert.deepEqual(Buffer.from(await (await fetch(src)).arrayBuffer()), png2);
 
-  const zip = unzipSync(new Uint8Array(await (await get(`/board/${p}/export`, steve)).arrayBuffer()));
+  const zip = unzipSync(new Uint8Array(await (await get(`/quarkboard/board/${p}/export`, steve)).arrayBuffer()));
   assert.deepEqual(Object.keys(zip).sort(), [
     'archived/f4/old.md', 'board.json', 'files/a.md', 'files/logo.png', 'files/reports/Q1 (final).pdf', 'versions/f2/rev-1-logo.png', 'versions/f3/rev-1-a.md',
   ]);
@@ -630,13 +632,13 @@ t('a PDF and an image are uploaded, come back the same, and go into the export',
 
   // Leaving as the last person names the number of files, and only then deletes.
   const csrf = csrfOf(await home(steve));
-  const leave = (x) => postForm('/home/leave', { csrf, project: p, ...x }, steve);
+  const leave = (x) => postForm('/quarkboard/home/leave', { csrf, project: p, ...x }, steve);
   assert.match(await (await leave({})).text(), /It holds 4 files/);
   assert.equal((await leave({ confirm: 'delete', files: '3' })).status, 200);
-  assert.equal((await get(`/board/${p}`, steve)).status, 200);
+  assert.equal((await get(`/quarkboard/board/${p}`, steve)).status, 200);
   assert.equal(gcs.objects.size, 3);
   assert.equal((await leave({ confirm: 'delete', files: '4' })).status, 303);
-  assert.equal((await get(`/board/${p}`, steve)).status, 400);
+  assert.equal((await get(`/quarkboard/board/${p}`, steve)).status, 400);
   assert.equal(gcs.objects.size, 0);
 });
 
@@ -697,19 +699,6 @@ t('the connector also answers at an old address, and signs in at the current one
   }
 });
 
-t('the connector address can be on another of the service\'s addresses than the website', async () => {
-  const split = await createAuth({
-    db, core: {}, store: {},
-    env: { PUBLIC_URL: 'https://board.example', CONNECTOR_URL: 'https://company.example/mcp', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 's' },
-  });
-  assert.equal(split.connectorUrl, 'https://company.example/mcp');
-  assert.equal(split.publicUrl, 'https://board.example');
-  await assert.rejects(
-    createAuth({ db, core: {}, store: {}, env: { PUBLIC_URL: 'https://board.example', CONNECTOR_URL: 'https://company.example/other', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 's' } }),
-    /must end in \/mcp/,
-  );
-});
-
 async function toolNames(accessToken) {
   const r = await fetch(BASE + '/mcp', {
     method: 'POST',
@@ -730,14 +719,15 @@ t('optional tools are off until their owner switches them on, and then reach tha
 
   const steve = await webSignIn('code-steve');
   let html = await settings(steve);
-  assert.match(html, /Optional tools/);
+  assert.match(html, /Quarkboard<\/strong> <span class="tag strong">On/);
+  assert.match(html, /Optional tools for your agents/);
   assert.match(html, /Ask another model<\/strong> <span class="tag">Off/);
 
   // Without the page's token the switch does nothing.
-  assert.equal((await postForm('/settings/tools', { tool: 'quotes', on: '1' }, steve)).status, 403);
+  assert.equal((await postForm('/account/tools', { tool: 'quotes', on: '1' }, steve)).status, 403);
   assert.ok(!(await toolNames(token)).includes('get_quotes'));
 
-  const on = await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, steve);
+  const on = await postForm('/account/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, steve);
   assert.equal(on.status, 303);
   let names = await toolNames(token);
   assert.ok(names.includes('get_quotes'));
@@ -746,7 +736,7 @@ t('optional tools are off until their owner switches them on, and then reach tha
   html = await settings(steve);
   assert.match(html, /Market quotes<\/strong> <span class="tag strong">On/);
 
-  await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'ask_agent', on: '1' }, steve);
+  await postForm('/account/tools', { csrf: csrfOf(html), tool: 'ask_agent', on: '1' }, steve);
   names = await toolNames(token);
   assert.ok(OPTIONAL.every((n) => names.includes(n)));
   assert.equal(new Set(names).size, names.length);
@@ -754,10 +744,10 @@ t('optional tools are off until their owner switches them on, and then reach tha
   assert.equal((await tool(token, 'whoami')).id, 'steve-claude');
 
   // An unknown tool name changes nothing.
-  assert.equal((await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'nope', on: '1' }, steve)).status, 303);
+  assert.equal((await postForm('/account/tools', { csrf: csrfOf(html), tool: 'nope', on: '1' }, steve)).status, 303);
   assert.equal((await toolNames(token)).length, names.length);
 
-  for (const key of ['quotes', 'ask_agent']) await postForm('/settings/tools', { csrf: csrfOf(html), tool: key, on: '0' }, steve);
+  for (const key of ['quotes', 'ask_agent']) await postForm('/account/tools', { csrf: csrfOf(html), tool: key, on: '0' }, steve);
   assert.deepEqual(await toolNames(token), before);
 });
 
@@ -765,7 +755,8 @@ t('someone who is not the tools\' owner is never offered them', async () => {
   const dad = await webSignIn('code-dad');
   const html = await settings(dad);
   assert.ok(!/Optional tools/.test(html));
-  assert.equal((await postForm('/settings/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, dad)).status, 303);
+  assert.match(html, /Quarkboard<\/strong> <span class="tag strong">On/);
+  assert.equal((await postForm('/account/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, dad)).status, 303);
   assert.equal(await db.collection('tool_switches').countDocuments({ _id: 'dad' }), 0);
   // Even a switch written straight into the database gives them nothing.
   await db.collection('tool_switches').insertOne({ _id: 'sis', on: ['quotes', 'ask_agent'] });

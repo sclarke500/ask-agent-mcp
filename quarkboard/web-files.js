@@ -8,7 +8,7 @@
 
 import MarkdownIt from "markdown-it";
 import { Zip, ZipDeflate, ZipPassThrough } from "fflate";
-import { page, esc } from "./auth.js";
+import { page, esc, QB } from "./auth.js";
 import { SpaceError } from "./core.mjs";
 import { textDiff } from "./index.js";
 
@@ -32,7 +32,7 @@ const attachment = (name) => `attachment; filename*=UTF-8''${encodeURIComponent(
 // The Files section of the board page.
 export async function filesSection({ core, me, project }) {
   const [{ files }, { files: archived }] = await Promise.all([core.listFiles(me, { project }), core.listFiles(me, { project, archived: true })]);
-  const row = (f) => `<li><a href="/board/${esc(project)}/file/${esc(f.id)}">${esc(baseName(f.path))}</a>
+  const row = (f) => `<li><a href="${QB}/board/${esc(project)}/file/${esc(f.id)}">${esc(baseName(f.path))}</a>
 <span class="muted"><code>${esc(f.id)}</code> · rev ${f.rev} · ${size(f.size)} · ${esc(f.updated_at.slice(0, 10))} by ${esc(f.updated_by)}</span></li>`;
   const folders = new Map();
   for (const f of files) {
@@ -42,18 +42,18 @@ export async function filesSection({ core, me, project }) {
   const list = [...folders].sort(([a], [b]) => (a < b ? -1 : 1)).map(([dir, fs]) => `${dir ? `<h3>${esc(dir)}/</h3>` : ""}<ul>${fs.map(row).join("")}</ul>`).join("");
   return `<h2>Files</h2>${list || `<p class="muted">No files yet. Ask one of your agents to save one.</p>`}
 ${archived.length ? `<details><summary>Archived (${archived.length})</summary><ul>${archived.map((f) => row({ ...f, path: f.path })).join("")}</ul></details>` : ""}
-<p class="muted"><a href="/board/${esc(project)}/export">Download everything on this board</a> (a ZIP with every version of every file, the cards, the topics, the registry and the posts)</p>`;
+<p class="muted"><a href="${QB}/board/${esc(project)}/export">Download everything on this board</a> (a ZIP with every version of every file, the cards, the topics, the registry and the posts)</p>`;
 }
 
 export function mountFilePages({ router, signedIn, core, store, blobs = null }) {
   router.get(
-    "/board/:id/file/:file",
+    `${QB}/board/:id/file/:file`,
     signedIn(async (req, res, { me }) => {
       const at = { project: req.params.id, file: req.params.file };
       const rev = req.query.rev === undefined ? undefined : Number(req.query.rev);
       const { file, kind, rev: shown, version } = await core.fileVersion(me, { ...at, rev });
       const { versions } = await core.listFileVersions(me, at);
-      const base = `/board/${esc(req.params.id)}/file/${esc(file.id)}`;
+      const base = `${QB}/board/${esc(req.params.id)}/file/${esc(file.id)}`;
 
       let body;
       if (kind === "text") {
@@ -78,7 +78,7 @@ export function mountFilePages({ router, signedIn, core, store, blobs = null }) 
         res,
         200,
         baseName(file.path),
-        `<p class="muted"><a href="/board/${esc(req.params.id)}">← Board</a></p><h1>${esc(file.path)}</h1>
+        `<p class="muted"><a href="${QB}/board/${esc(req.params.id)}">← Board</a></p><h1>${esc(file.path)}</h1>
 <p class="muted"><code>${esc(file.id)}</code> · rev ${shown}${shown !== file.rev ? ` of ${file.rev}, an older version (<a href="${base}">see the current one</a>)` : ""} · ${size(version.size)}${file.archived ? " · archived" : ""} · <a href="${base}/download?rev=${shown}">Download</a></p>
 ${body}<h2>Versions</h2><ul>${history}</ul><p class="muted">Discussion thread: <code>file-${esc(file.id)}</code></p>`,
         { wide: true, imagesFrom: blobs?.origin },
@@ -87,7 +87,7 @@ ${body}<h2>Versions</h2><ul>${history}</ul><p class="muted">Discussion thread: <
   );
 
   router.get(
-    "/board/:id/file/:file/changes",
+    `${QB}/board/:id/file/:file/changes`,
     signedIn(async (req, res, { me }) => {
       const to = Number(req.query.rev);
       const d = await core.filePair(me, { project: req.params.id, file: req.params.file, from: to - 1, to });
@@ -95,7 +95,7 @@ ${body}<h2>Versions</h2><ul>${history}</ul><p class="muted">Discussion thread: <
         .split("\n")
         .map((l) => (/^\+(?!\+\+ rev)/.test(l) ? `<ins>${esc(l)}</ins>` : /^-(?!-- rev)/.test(l) ? `<del>${esc(l)}</del>` : esc(l)))
         .join("\n");
-      const base = `/board/${esc(req.params.id)}/file/${esc(d.file.id)}`;
+      const base = `${QB}/board/${esc(req.params.id)}/file/${esc(d.file.id)}`;
       page(
         res,
         200,
@@ -107,7 +107,7 @@ ${body}<h2>Versions</h2><ul>${history}</ul><p class="muted">Discussion thread: <
   );
 
   router.get(
-    "/board/:id/file/:file/download",
+    `${QB}/board/:id/file/:file/download`,
     signedIn(async (req, res, { me }) => {
       const rev = req.query.rev === undefined ? undefined : Number(req.query.rev);
       const { file, kind, version } = await core.fileVersion(me, { project: req.params.id, file: req.params.file, rev });
@@ -124,7 +124,7 @@ ${body}<h2>Versions</h2><ul>${history}</ul><p class="muted">Discussion thread: <
 
   // Everything on the board in one ZIP, sent as it is made, one file at a time.
   router.get(
-    "/board/:id/export",
+    `${QB}/board/:id/export`,
     signedIn(async (req, res, { me }) => {
       const { project, cards } = await core.listCards(me, { project: req.params.id, include_replaced: true }); // also checks membership
       const files = await core.allFiles(me, { project });

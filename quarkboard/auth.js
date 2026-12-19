@@ -27,6 +27,8 @@ const COOKIE = "acl_signin";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const rand = (n = 32) => randomBytes(n).toString("base64url");
+// Where Quarkboard's own pages live on the site. The account, sign-in and privacy pages are at the root.
+export const QB = "/quarkboard";
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -35,12 +37,16 @@ const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostna
 // user: the signed-in session ({ me, csrf }), taken from res.locals.user unless given. With it the page gets the site header:
 // the name on the left, and on the right who is signed in, Settings and Sign out.
 // full: a page-wide layout with no white sheet, for the dashboard's tiles.
-export function page(res, status, title, body, { wide = false, full = false, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
+// company: a page of the account or of sign-in, not of Quarkboard: it carries the company name.
+// Signed-out pages are company pages unless told otherwise.
+export function page(res, status, title, body, { wide = false, full = false, company = null, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
+  company ??= !user;
   const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
   const header = user
-    ? `<header class="top"><div class="in"><a class="logo" href="/home">Quarkboard</a><nav aria-label="Account">
-<a class="me" href="/settings" aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></a>
-<a href="/settings">Settings</a>
+    ? `<header class="top"><div class="in">${company ? `<a class="logo" href="/">Quantum Levers</a>` : `<a class="logo" href="${QB}/home">Quarkboard</a>`}<nav aria-label="Account">${company ? `
+<a href="${QB}/home">Quarkboard</a>` : ""}
+<a class="me" href="/account" aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></a>
+<a href="/account">Account</a>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button class="link">Sign out</button></form></nav></div></header>`
     : "";
   res
@@ -53,14 +59,14 @@ export function page(res, status, title, body, { wide = false, full = false, ima
       "referrer-policy": "no-referrer",
     })
     .send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Quarkboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · ${company ? "Quantum Levers" : "Quarkboard"}</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
 main{max-width:26rem;margin:8vh auto;padding:2rem;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002}
 h1{font-size:1.25rem;margin:0 0 1rem}p{margin:.75rem 0}.muted{color:#6b6a66;font-size:.9rem}
 a.btn,button{display:block;width:100%;box-sizing:border-box;margin-top:.75rem;padding:.7rem 1rem;border-radius:8px;
 border:1px solid #1c1b19;background:#1c1b19;color:#fff;font:inherit;text-align:center;text-decoration:none;cursor:pointer}
-button.quiet{background:#fff;color:#1c1b19}
+button.quiet,a.btn.quiet{background:#fff;color:#1c1b19}
 main.wide{max-width:42rem}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid #e6e4df}
 ul{padding-left:1.1rem;margin:.5rem 0}li{margin:.35rem 0}code{background:#f1efea;padding:.1rem .35rem;border-radius:4px;font-size:.9em;word-break:break-all}
 .row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}.row form{margin:0}.row .grow{flex:1;min-width:10rem}
@@ -90,7 +96,7 @@ header.top+main{margin-top:2rem}main.full{max-width:64rem;margin:1.5rem auto;pad
 main.full h1{font-size:1.4rem}main.full .card{background:#fff}main.full .panel{background:#fff;border:1px solid #e6e4df;border-radius:10px;padding:.25rem 1rem}main.full ul.waiting li:last-child{border-bottom:0}
 main.full h2{border-top:0;padding-top:0;margin:1.75rem 0 .6rem}
 @media(max-width:36rem){header.top .name,header.top nav>a:not(.me){display:none}header.top+main.wide{margin-top:0}}
-</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : `<p class="brand"><a href="/">Quarkboard</a></p>`}${body}</main></body></html>`);
+</style></head><body>${header}<main${full ? ' class="full"' : wide ? ' class="wide"' : ""}>${user ? "" : company ? `<p class="brand"><a href="/">Quantum Levers</a></p>` : `<p class="brand"><a href="${QB}">Quarkboard</a></p>`}${body}</main></body></html>`);
 }
 
 export async function createAuth({ db, core, store, env = process.env, fetch: fetchFn = globalThis.fetch, now = () => Date.now() }) {
@@ -245,7 +251,7 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
   // Starts a sign-in to the website itself.
   router.get("/signin/web", async (_req, res) => {
     const tx = rand();
-    await txs.insertOne({ _id: tx, web: true, clientName: "the Quarkboard website", createdAt: new Date(now()) });
+    await txs.insertOne({ _id: tx, web: true, clientName: "the Quantum Levers website", createdAt: new Date(now()) });
     res.redirect(302, `/signin?tx=${tx}`);
   });
   const cookieOf = (req) => /(?:^|;\s*)acl_signin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "";
@@ -278,7 +284,7 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
       200,
       "Sign in",
       (tx.web
-        ? `<h1>Sign in to Quarkboard</h1><p>See your projects, invites and connected agents. If you are new, this creates your account.</p>`
+        ? `<h1>Sign in to Quantum Levers</h1><p>One account for Quarkboard and your connected agents. If you are new, this creates your account.</p>`
         : `<h1>Connect ${esc(tx.clientName)} to Quarkboard</h1>
 <p>Sign in so ${esc(tx.clientName)} can read and post in your Quarkboard projects on your behalf. If you are new, this creates your account.</p>`) +
         `
@@ -413,12 +419,10 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     res.redirect(302, back.href);
   });
 
-  // The connector address agents are told to add. It may be on another of this
-  // service's addresses than the website (CONNECTOR_URL), and the connector also
-  // answers on the website's own address and on any in OLD_HOSTS, so a
-  // connection made at an older address keeps working. All of them sign in here.
-  const resourceUrl = new URL(env.CONNECTOR_URL || `${publicUrl}/mcp`);
-  if (resourceUrl.pathname !== "/mcp") throw new Error("CONNECTOR_URL must end in /mcp");
+  // The connector address agents are told to add. The connector also answers on
+  // any address in OLD_HOSTS, so a connection made at an older address keeps
+  // working. All of them sign in here.
+  const resourceUrl = new URL(`${publicUrl}/mcp`);
   const issuerUrl = new URL(publicUrl);
   const connectorHosts = new Set(
     [resourceUrl.hostname, issuerUrl.hostname, ...String(env.OLD_HOSTS ?? "").split(",")].map((h) => h.trim().toLowerCase()).filter(Boolean),

@@ -3,7 +3,7 @@
 //   tools/        ask-agent (third-party models through OpenRouter) and market
 //                 quotes (Finnhub, Bank of Canada, ECB)
 //   quarkboard/   the shared space: its MCP tools, sign-in and website
-//   site/         the Quantum Levers home page, on the company's own addresses
+//   site/         the Quantum Levers home page, and redirects from older addresses
 //   relay/        the wake relay
 //
 // The OpenRouter and Finnhub keys live ONLY here (env vars). The owner connects
@@ -15,7 +15,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { mountRelay } from "./relay/route.js";
 import { buildToolsServer } from "./tools/index.js";
 import { createToolSwitches } from "./tools/switches.js";
-import { createSite, redirectOldHosts } from "./site/index.js";
+import { createSite } from "./site/index.js";
 import { initSpace } from "./quarkboard/index.js";
 import { createAuth } from "./quarkboard/auth.js";
 import { createWeb } from "./quarkboard/web.js";
@@ -44,20 +44,12 @@ app.use(express.json({ limit: "2mb" }));
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
-// The company home page, on the company's own addresses only. Before the shared
-// space, so those addresses never show its pages.
+// The company home page at "/", and the redirects from older addresses and
+// paths. Before everything else, so an old page address never reaches a page.
 const publicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
-const site = createSite({
-  quarkboardUrl: (process.env.QUARKBOARD_URL || publicUrl).replace(/\/+$/, ""),
-  // CONNECTOR_URL may put the connector on a company address.
-  connectorHost: process.env.CONNECTOR_URL ? new URL(process.env.CONNECTOR_URL).hostname.toLowerCase() : "",
-});
+const site = createSite({ publicUrl });
 site.mount(app);
-console.log(`company site: on for ${site.hosts.join(", ")}`);
-// Pages at a retired address go to the same page at the current one.
-const oldHosts = redirectOldHosts({ to: publicUrl });
-oldHosts.mount(app);
-if (oldHosts.hosts.length) console.log(`old addresses: ${oldHosts.hosts.join(", ")} send pages to ${publicUrl}`);
+if (site.oldHosts.length) console.log(`old addresses: ${site.oldHosts.join(", ")} send pages to ${publicUrl}`);
 
 // Shared space (Atlas-backed tools). Null unless MONGODB_URI is set.
 const space = await initSpace();

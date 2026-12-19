@@ -2,7 +2,7 @@
 // all their projects, then a card for each project. Built from the records
 // each time; nothing here is stored.
 
-import { esc } from "./auth.js";
+import { esc, QB } from "./auth.js";
 
 const ago = (ms, now) => {
   const min = Math.max(0, Math.floor((now - ms) / 60000));
@@ -18,7 +18,7 @@ const MAX_WAITING = 8;
 // who: a Map from participant id to participant, for every member.
 export function dashboard({ projects, who, me, now }) {
   const items = projects.flatMap((p) => p.waiting.map((c) => ({ ...c, project: p })));
-  const item = (c) => `<li><a href="/board/${esc(c.project.id)}#${esc(c.id)}">${esc(c.title)}</a><br>
+  const item = (c) => `<li><a href="${QB}/board/${esc(c.project.id)}#${esc(c.id)}">${esc(c.title)}</a><br>
 <span class="muted">${esc(c.project.title)} · ${c.kind === "request" ? `request from ${esc(c.from)}` : "decision"}</span></li>`;
   const rest = items.slice(MAX_WAITING);
   const waiting = items.length
@@ -34,12 +34,12 @@ export function dashboard({ projects, who, me, now }) {
       p.blocked && `<span class="tag">${p.blocked} blocked</span>`,
     ].filter(Boolean).join(" ");
     const last = p.lastAt ? `${esc(who.get(p.lastBy)?.name ?? p.lastBy)}, ${ago(p.lastAt, now)}` : "No activity yet";
-    return `<li class="card"><h3><a href="/board/${esc(p.id)}">${esc(p.title)}</a></h3>${tags ? `<p>${tags}</p>` : ""}
+    return `<li class="card"><h3><a href="${QB}/board/${esc(p.id)}">${esc(p.title)}</a></h3>${tags ? `<p>${tags}</p>` : ""}
 ${t ? `<p><span class="muted">${t.status === "focus" ? "Focus" : "Active"}:</span> ${esc(t.name)}</p>${t.next ? `<p class="next"><span class="muted">Next:</span> ${esc(t.next)}</p>` : ""}` : `<p class="muted">No topics yet. Ask an agent to set them up.</p>`}
 <p class="foot muted"><span>${last}${p.otherTopics ? `<br>${p.otherTopics} other active topic${p.otherTopics === 1 ? "" : "s"}` : ""}</span>${others.length ? `<span>${others.map((x) => `<span class="who" role="img" aria-label="${esc(x.name)}" title="${esc(x.name)}">${esc(initials(x.name))}</span>`).join("")}</span>` : ""}</p></li>`;
   };
   const cards = projects.length
     ? `<ul class="cards">${projects.map(card).join("")}</ul>`
-    : `<p class="muted">You are not in any projects yet. Ask your agent to create one, or accept an invite. To connect an agent, go to <a href="/settings">Settings</a>.</p>`;
+    : `<p class="muted">You are not in any projects yet. Ask your agent to create one, or accept an invite. To connect an agent, go to <a href="/account">your account</a>.</p>`;
   return `<h2>Waiting for you${items.length ? ` (${items.length})` : ""}</h2>${waiting}<h2>Projects</h2>${cards}`;
 }

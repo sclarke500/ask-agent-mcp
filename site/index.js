@@ -1,17 +1,13 @@
-// The Quantum Levers company site: one home page, served only when the request
-// arrives on a company address (COMPANY_HOSTS). On any other address this does
-// nothing, so the shared space keeps answering there as before.
+// The Quantum Levers site around Quarkboard: the company home page at "/", its
+// logo files, and the redirects that keep older addresses working.
 //
 // The page uses no scripts. Logo files are in site/assets (see README there).
-//
-// Two things besides the page:
-// - If the connector's address is on a company address (connectorHost), the
-//   connector and the two sign-in discovery files answer there too.
-// - redirectOldHosts sends pages asked for at a retired address to the new one.
+// Sign-in, the account page and the connector are in quarkboard/; Quarkboard's
+// own pages are under /quarkboard.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { esc } from "../quarkboard/auth.js";
+import { esc, QB } from "../quarkboard/auth.js";
 
 const ASSET_DIR = fileURLToPath(new URL("./assets/", import.meta.url));
 // Only these names are ever served: the path in the URL is never used to open a file.
@@ -56,14 +52,10 @@ border:2px solid var(--line);border-radius:14px;box-shadow:5px 5px 0 var(--line)
 footer{max-width:44rem;margin:0 auto;padding:1.5rem 1.25rem 2.5rem;display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:center;justify-content:space-between;
 border-top:2px solid color-mix(in srgb,var(--line) 18%,transparent);color:var(--soft);font-size:.9rem}
 footer svg{display:block;height:1.5rem;width:auto;color:var(--ink)}
-footer a{color:inherit}
+footer a{color:inherit}.links{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem}
 .lost{text-align:center;padding-top:4rem}.lost a{color:inherit}
 @media(prefers-reduced-motion:reduce){.tile{transition:none}}
 `;
-
-// What an agent needs at the connector's address: the connector itself and the
-// files that say where to sign in. Everything else there is the company site.
-const CONNECTOR_PATHS = new Set(["/mcp", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"]);
 
 const hostList = (text) =>
   new Set(
@@ -73,27 +65,21 @@ const hostList = (text) =>
       .filter(Boolean),
   );
 
-// Pages asked for at a retired address (OLD_HOSTS) go to the same page at `to`.
-// Connectors made at the old address keep working: the connector, the sign-in
-// discovery files and anything that is not a page view are left alone.
-export function redirectOldHosts({ env = process.env, to = "" } = {}) {
-  const hosts = hostList(env.OLD_HOSTS);
-  const keep = (path) => path === "/healthz" || path === "/mcp" || path.startsWith("/mcp/") || path.startsWith("/.well-known/") || path.startsWith("/github");
-  return {
-    hosts: [...hosts],
-    mount(app) {
-      if (!hosts.size || !to) return;
-      app.use((req, res, next) => {
-        if (!hosts.has(String(req.hostname ?? "").toLowerCase())) return next();
-        if ((req.method !== "GET" && req.method !== "HEAD") || keep(req.path)) return next();
-        res.redirect(301, to + req.originalUrl);
-      });
-    },
-  };
+// Where a page lived before Quarkboard moved under /quarkboard, and where it is now.
+// Returns null for a path that did not move.
+export function movedPath(path) {
+  if (path === "/settings") return "/account";
+  if (path === "/home" || path.startsWith("/home/") || path.startsWith("/board/")) return QB + path;
+  return null;
 }
 
-export function createSite({ env = process.env, quarkboardUrl = "", connectorHost = "" } = {}) {
-  const hosts = hostList(env.COMPANY_HOSTS ?? "quantumlevers.com,www.quantumlevers.com");
+// publicUrl: the site's one address. OLD_HOSTS: retired addresses whose pages
+// are sent to it. Connectors made at an old address keep working: the connector,
+// the sign-in discovery files and anything that is not a page view are left alone.
+export function createSite({ env = process.env, publicUrl = "" } = {}) {
+  const oldHosts = hostList(env.OLD_HOSTS);
+  const home = publicUrl ? new URL(publicUrl) : null;
+  const notAPage = (path) => path === "/healthz" || path === "/mcp" || path.startsWith("/mcp/") || path.startsWith("/.well-known/") || path.startsWith("/github");
   const assets = Object.fromEntries(Object.keys(ASSETS).map((name) => [name, readFileSync(ASSET_DIR + name)]));
   // The one-colour logo goes into the page itself, so it takes the page's text colour.
   const quietLogo = readFileSync(ASSET_DIR + "quiet-oneline.svg", "utf8")
@@ -105,16 +91,14 @@ export function createSite({ env = process.env, quarkboardUrl = "", connectorHos
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
 <meta name="description" content="Quantum Levers is a small software workshop.">
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><style>${STYLE}</style></head><body>${body}
-<footer>${quietLogo}${contact}</footer></body></html>`;
+<footer>${quietLogo}<span class="links"><a href="/account">Your account</a>${contact}</span></footer></body></html>`;
 
-  const tiles = quarkboardUrl
-    ? `<h2>On the bench</h2><ul class="tiles">
-<li><a class="tile" href="${esc(quarkboardUrl)}"><h3>Quarkboard</h3>
+  const tiles = `<h2>On the bench</h2><ul class="tiles">
+<li><a class="tile" href="${QB}"><h3>Quarkboard</h3>
 <p>A shared board where you and your AI agents keep plans, notes and files together.</p>
-<span class="go">Open Quarkboard →</span></a></li></ul>`
-    : "";
+<span class="go">Open Quarkboard →</span></a></li></ul>`;
 
-  const home = shell(
+  const home_html = shell(
     "Quantum Levers",
     `<main><section class="hero"><h1 class="vh">Quantum Levers</h1>
 <picture><source srcset="/assets/loud-dark.jpg" media="(prefers-color-scheme: dark)">
@@ -122,30 +106,33 @@ export function createSite({ env = process.env, quarkboardUrl = "", connectorHos
 <p class="line">Small machines for moving large things.</p></section>
 ${tiles}</main>`,
   );
-  const lost = shell("Not found · Quantum Levers", `<main class="lost"><h1>Nothing on this shelf</h1><p><a href="/">Back to Quantum Levers</a></p></main>`);
+  const page = (res, body) => res.status(200).set({ ...HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }).send(body);
 
-  const html = (res, status, body) => res.status(status).set({ ...HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }).send(body);
-
-  function handle(req, res, next) {
+  // Runs before everything else: sends page views at an old place to the new one.
+  function redirects(req, res, next) {
+    if ((req.method !== "GET" && req.method !== "HEAD") || notAPage(req.path)) return next();
     const host = String(req.hostname ?? "").toLowerCase();
-    if (!hosts.has(host)) return next();
-    if (req.path === "/healthz") return next();
-    // www goes to the bare address when both are ours.
-    if (host.startsWith("www.") && hosts.has(host.slice(4))) return res.redirect(301, `https://${host.slice(4)}${req.originalUrl}`);
-    if (host === connectorHost && CONNECTOR_PATHS.has(req.path)) return next();
-    if (req.method !== "GET" && req.method !== "HEAD") return html(res, 404, lost);
-    if (req.path === "/") return html(res, 200, home);
-    const name = req.path.startsWith("/assets/") ? req.path.slice("/assets/".length) : "";
-    if (Object.hasOwn(assets, name)) {
-      return res.status(200).set({ ...HEADERS, "content-type": ASSETS[name], "cache-control": "public, max-age=86400" }).send(assets[name]);
+    const query = req.originalUrl.slice(req.path.length);
+    const moved = movedPath(req.path);
+    if (home && (oldHosts.has(host) || host === `www.${home.hostname}`)) {
+      // At an old address "/" was Quarkboard's front page.
+      const path = moved ?? (req.path === "/" && oldHosts.has(host) ? QB : req.path);
+      return res.redirect(301, home.origin + path + query);
     }
-    return html(res, 404, lost);
+    if (moved) return res.redirect(301, moved + query);
+    next();
   }
 
   return {
-    hosts: [...hosts],
+    oldHosts: [...oldHosts],
     mount(app) {
-      app.use(handle);
+      app.use(redirects);
+      app.get("/", (_req, res) => page(res, home_html));
+      app.get("/assets/:name", (req, res, next) => {
+        const name = req.params.name;
+        if (!Object.hasOwn(assets, name)) return next();
+        res.status(200).set({ ...HEADERS, "content-type": ASSETS[name], "cache-control": "public, max-age=86400" }).send(assets[name]);
+      });
     },
   };
 }

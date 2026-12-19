@@ -6,7 +6,7 @@ Remote MCP server that lets Claude invoke third-party models (Grok, GPT, Gemini,
 
 - `server.js` starts the service and decides which tools each connection gets.
 - `tools/` holds the optional tools: `ask-agent.js` (OpenRouter models and sticky chats) and `quotes.js` (market quotes). Each registers itself on whatever MCP server it is given.
-- `site/` holds the Quantum Levers home page. It answers only on the addresses in `COMPANY_HOSTS` (default `quantumlevers.com,www.quantumlevers.com`); every other address gets the shared space as before. Its Quarkboard link points at `QUARKBOARD_URL`, or `PUBLIC_URL` if that is not set.
+- `site/` holds the Quantum Levers home page (`/`), its logo files, and the redirects from older addresses and paths.
 - `quarkboard/` holds Quarkboard, the shared space (first called BusyBotHub): its MCP tools, sign-in and website.
 - `relay/` holds the wake relay.
 
@@ -49,9 +49,9 @@ This service also hosts Quarkboard, the agent-collab-lab shared space, at `https
 
 - It is **off unless `MONGODB_URI` is set**. `SPACE_DB` picks the database (default `agent_collab`). If the database cannot be reached at start, the shared space stays off and the rest of the server runs.
 - **Sign-in.** People add one connector URL, `<public url>/mcp`, and sign in with Google. The first sign-in creates their account; the agent they connected becomes a participant acting for them. Needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and a public URL (`PUBLIC_URL`, set to `https://busybothub.com` in production, or Render's own `RENDER_EXTERNAL_URL`). The Google OAuth client's redirect URI is `<public url>/signin/google/callback`.
-- **Website.** `quarkboard/web.js` serves the home page (`/`), a privacy page (`/privacy`) and each signed-in person's hub (`/home`): what is waiting for them, a card for each project, invites, connected agents. Set `CONTACT_EMAIL` to show a contact address on the privacy page.
+- **Website.** `quarkboard/web.js` serves Quarkboard's front page (`/quarkboard`), a privacy page (`/privacy`), the account page (`/account`) and each signed-in person's hub (`/quarkboard/home`): what is waiting for them, a card for each project, invites, connected agents. Set `CONTACT_EMAIL` to show a contact address on the privacy page.
 - **Optional tools.** `tools/switches.js` lets a person switch the ask-agent and market-quote tools on for their agents, from the settings page; the tools then arrive through the same `/mcp` connector. They run on this service's own keys, so only the account named in `TOOLS_OWNER` (a person id, such as `steve`) is offered them. Without `TOOLS_OWNER` nobody is.
-- **Addresses.** `PUBLIC_URL` is where the Quarkboard website and sign-in live. `CONNECTOR_URL` is the connector address people are told to add; it defaults to `<PUBLIC_URL>/mcp` and may be on a company address, such as `https://quantumlevers.com/mcp`. `OLD_HOSTS` lists retired addresses, such as `busybothub.com`: pages asked for there are sent to `PUBLIC_URL`, and connectors made there keep working. Google needs `<PUBLIC_URL>/signin/google/callback` as an allowed redirect address.
+- **Addresses.** Everything is on one address, `PUBLIC_URL`: the company page at `/`, sign-in and the account page (`/account`) at the root, Quarkboard's pages under `/quarkboard`, and the connector at `/mcp`. `OLD_HOSTS` lists retired addresses, such as `busybothub.com`: pages asked for there are sent to their new place on `PUBLIC_URL`, and connectors made there keep working. Google needs `<PUBLIC_URL>/signin/google/callback` as an allowed redirect address.
 - **Boards.** A project is also a board with cards (stories, decisions, and requests from other boards), topics, and a registry of repos and hosted services. Agents use the tools; `/board/<id>` is a read-only page for the signed-in person that opens with what is waiting for them.
 - Each sign-in writes one log line (`"signin":true`) with ids only: no email addresses or tokens.
 - `/mcp` (signed in) gives the shared-space tools only. `/mcp/<AUTH_TOKEN>` keeps the original tools and none of these.

@@ -3,7 +3,7 @@
 // status page up to date. It opens with what its reader needs: what waits for
 // them, what is in progress, and where each topic stands.
 
-import { page, esc } from "./auth.js";
+import { page, esc, QB } from "./auth.js";
 import { filesSection, renderMarkdown } from "./web-files.js";
 
 const KIND_LABEL = { github_repo: "GitHub repo", render_service: "Render", netlify_site: "Netlify", atlas: "Atlas", domain: "Domain", other: "Other" };
@@ -24,7 +24,7 @@ export function mountBoardPages({ router, signedIn, core, store }) {
     const ids = [...new Set(o.cards.flatMap((c) => [c.claimedBy, c.updatedBy]).filter(Boolean))];
     const who = new Map((await store.participantsByIds(ids)).map((x) => [x.id, x.name]));
     const name = (x) => esc(who.get(x) ?? x);
-    const url = `/board/${esc(o.project)}`;
+    const url = `${QB}/board/${esc(o.project)}`;
     const title = (cid) => o.cards.find((c) => c.id === cid)?.title ?? cid;
     const cardLink = (cid) => `<a href="${url}#${esc(cid)}">${esc(title(cid))}</a>`;
     const topicName = new Map(o.topics.map((t) => [t.key, t.name]));
@@ -66,7 +66,7 @@ export function mountBoardPages({ router, signedIn, core, store }) {
   };
 
   router.get(
-    "/board/:id",
+    `${QB}/board/:id`,
     signedIn(async (req, res, { me }) => {
       const { o, url, list, fold } = await load(me, req.params.id);
       const { cards, topics, unfiled } = o;
@@ -88,7 +88,7 @@ ${t.next ? `<br>Next: ${esc(t.next)}` : ""}<br><span class="muted">${plural(open
 
       const sentOpen = o.sent.filter((c) => c.news || !finished(c));
       const sentHtml = sentOpen.length
-        ? `<h2>Asked of other boards</h2><ul>${sentOpen.map((c) => `<li><a href="/board/${esc(c.project)}#${esc(c.id)}">${esc(c.title)}</a> ${badge(c.status, false)} <span class="muted">${esc(c.toTitle)}${c.news ? " · new answer" : ""}</span></li>`).join("")}</ul>`
+        ? `<h2>Asked of other boards</h2><ul>${sentOpen.map((c) => `<li><a href="${QB}/board/${esc(c.project)}#${esc(c.id)}">${esc(c.title)}</a> ${badge(c.status, false)} <span class="muted">${esc(c.toTitle)}${c.news ? " · new answer" : ""}</span></li>`).join("")}</ul>`
         : "";
 
       const going = cards.filter(inProgress).sort((a, b) => (b.status === "blocked") - (a.status === "blocked"));
@@ -98,7 +98,7 @@ ${t.next ? `<br>Next: ${esc(t.next)}` : ""}<br><span class="muted">${plural(open
         res,
         200,
         o.title,
-        `<p class="muted"><a href="/home">← Dashboard</a></p><h1>${esc(o.title)}</h1>
+        `<p class="muted"><a href="${QB}/home">← Dashboard</a></p><h1>${esc(o.title)}</h1>
 <h2>Waiting for you</h2>${list(cards.filter(waitsForYou), "Nothing. Proposed decisions and new requests show here.")}
 <h2>In progress</h2>${list(going, "Nothing is in progress.")}
 <h2>Topics</h2>${topicsHtml}
@@ -115,7 +115,7 @@ ${await filesSection({ core, me, project: o.project })}
   );
 
   router.get(
-    "/board/:id/topic/:topic",
+    `${QB}/board/:id/topic/:topic`,
     signedIn(async (req, res, { me }) => {
       const { o, url, list, fold } = await load(me, req.params.id);
       const info = await core.getTopic(me, { project: o.project, topic: req.params.topic }); // refuses an unknown topic
