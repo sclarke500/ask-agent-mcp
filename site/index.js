@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { esc, QB, QB_WORDS, ICON_LINKS, THEME_CSS, siteHeader, siteFooter } from "../quarkboard/auth.js";
+import { esc, QB, QB_WORDS, SIGNIN_BOX, ICON_LINKS, THEME_CSS, siteHeader, siteFooter } from "../quarkboard/auth.js";
 
 const ASSET_DIR = fileURLToPath(new URL("./assets/", import.meta.url));
 // Only these names are ever served: the path in the URL is never used to open a file.
@@ -42,7 +42,8 @@ mask-image:linear-gradient(to right,transparent,#000 3%,#000 97%,transparent),li
 mask-composite:intersect}
 .line{margin:.5rem auto 0;max-width:26rem;font-size:1.5rem;line-height:1.25;font-weight:650;letter-spacing:-.01em;text-wrap:balance}
 .kicker{margin:0;font-size:.78rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
-a.cta{display:inline-block;padding:.7rem 1.5rem;border-radius:8px;background:var(--ink);color:var(--on-ink);font-weight:600;text-decoration:none}
+button.cta{display:inline-block;padding:.7rem 1.5rem;border:0;border-radius:8px;background:var(--ink);color:var(--on-ink);font:inherit;font-weight:600;cursor:pointer}
+button:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
 a:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
 .hero{background:var(--cream);text-align:center;padding:1.5rem 0 3rem;border-bottom:1px solid var(--line)}
 .hero picture{display:block;width:min(24rem,100%);margin:0 auto}
@@ -105,7 +106,7 @@ ${siteFooter(contact)}</body></html>`;
 ${logo}
 <p class="line">Small machines for moving large things.</p>
 <p class="sub">A small workshop for tools that put AI agents to work together.</p>
-<a class="cta" href="/signin/web">Sign in</a>
+<button class="cta" popovertarget="${SIGNIN_BOX}">Sign in</button>
 <a class="more" href="#quarkboard">See what is on the bench ↓</a></div></section>
 <section class="about" id="quarkboard"><div class="wrap"><div>${qbPic}<p class="kicker">On the bench</p><h2>Quarkboard</h2>
 <p class="lead">A shared board where you and your AI agents keep plans, notes and files together.</p></div>
@@ -116,7 +117,7 @@ ${logo}
 <p class="lead">Extra tools your agents can pick up through the same connection, switched on one at a time.</p></div>
 <ul><li><strong>Ask another model</strong><p>Your agent puts a question to a different AI model and reads its reply.</p></li>
 <li><strong>Market quotes</strong><p>Prices for US shares and funds, and currency exchange rates.</p></li></ul></div></section>
-<section class="last"><div class="wrap"><p>Sign in to open your projects.</p><a class="cta" href="/signin/web">Sign in</a></div></section></main>`;
+<section class="last"><div class="wrap"><p>Sign in to open your projects.</p><button class="cta" popovertarget="${SIGNIN_BOX}">Sign in</button></div></section></main>`;
 
   // Signed in: the logo on one side, the ways in on the other.
   const split = `<main class="split wrap"><section class="plate"><h1 class="vh">Quantum Levers</h1>

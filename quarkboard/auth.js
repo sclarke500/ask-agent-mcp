@@ -41,6 +41,13 @@ export const QB_WORDS = lettering("qb-wordmark.svg", "Quarkboard");
 // The colour mark beside it, with its own drawing for dark pages.
 const QL_MARK = `<picture><source srcset="/assets/mark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/assets/favicon.svg" width="40" height="40" alt=""></picture>`;
 
+// Google's "G", for the sign-in button.
+const GOOGLE_G = `<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+// A link drawn as Google's own sign-in button.
+export const googleButton = (href, label = "Sign in with Google") => `<a class="gbtn" href="${esc(href)}">${GOOGLE_G}<span>${esc(label)}</span></a>`;
+// What opens the sign-in box in the header, for a button anywhere on a page that has one.
+export const SIGNIN_BOX = "signin-box";
+
 // The site's one theme: its colours, in light and dark, and the header and footer every page carries.
 export const THEME_CSS = `
 :root{color-scheme:light dark;--bg:#faf9f6;--card:#fff;--ink:#0b1f3a;--soft:#5a6473;--line:#dedbd3;--edge:#b9b5ab;--pop:#d92d2d;--on-pop:#fff;--teal:#0b86a3;--on-ink:#fff;--cream:#fdedcb}
@@ -64,7 +71,15 @@ header.top details.user>summary::after{content:"";width:.4rem;height:.4rem;margi
 header.top .menu{position:absolute;right:0;top:calc(100% + .45rem);z-index:5;min-width:11rem;padding:.35rem;background:var(--card);border:1px solid var(--edge);border-radius:10px;box-shadow:0 8px 24px rgb(0 0 0/.12)}
 header.top .menu a,header.top .menu button{display:block;width:100%;margin:0;padding:.5rem .7rem;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;font-weight:400;text-align:left;text-decoration:none;cursor:pointer}
 header.top .menu a:hover,header.top .menu button:hover{background:var(--wash)}
-header.top a.signin{display:block;padding:.4rem 1rem;border-radius:8px;background:var(--ink);color:var(--on-ink);font-weight:600;text-decoration:none}
+header.top button.signin{display:block;width:auto;margin:0;padding:.4rem 1rem;border:0;border-radius:8px;background:var(--ink);color:var(--on-ink);font:inherit;font-weight:600;cursor:pointer}
+a.gbtn{display:flex;align-items:center;justify-content:center;gap:.7rem;width:100%;margin-top:.75rem;padding:.65rem 1rem;border:1px solid #747775;border-radius:8px;background:#fff;color:#1f1f1f;font:inherit;font-weight:500;text-decoration:none;transition:background .12s,box-shadow .12s}
+a.gbtn:hover{background:#f4f6f9;box-shadow:0 1px 3px rgb(0 0 0/.15)}a.gbtn svg{flex:none}
+.signin-box{position:fixed;inset:0;margin:auto;width:min(24rem,calc(100vw - 2rem));height:fit-content;padding:2.25rem 2rem 1.75rem;border:1px solid var(--edge);border-radius:16px;background:var(--card);color:var(--ink);box-shadow:0 24px 70px rgb(0 0 0/.3);text-align:center;font-size:1rem}
+.signin-box::backdrop{background:rgb(6 18 36/.55)}
+.signin-box img{display:block;width:3.25rem;height:3.25rem;margin:0 auto .9rem}
+.signin-box .t{margin:0;font-size:1.3rem;font-weight:650;letter-spacing:-.01em}.signin-box .d{margin:.5rem 0 1.25rem;color:var(--soft);font-size:.95rem}
+.signin-box .x{position:absolute;top:.6rem;right:.6rem;display:block;width:2rem;height:2rem;margin:0;padding:0;border:0;border-radius:50%;background:none;color:var(--soft);font-size:1.4rem;line-height:1;cursor:pointer}
+.signin-box .x:hover{background:var(--wash);color:var(--ink)}
 footer.foot{max-width:64rem;margin:2.5rem auto 2rem;padding:0 1.25rem;display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;color:var(--soft);font-size:.85rem}footer.foot a{color:inherit}
 @media(max-width:36rem){header.top .name{display:none}header.top .logo img{width:2.1rem;height:2.1rem}header.top .logo svg{height:1.6rem}header.top .section img{width:1.9rem;height:1.9rem}header.top .section svg{height:.75rem}header.top .in{gap:.55rem;padding:.5rem .9rem}}
 `;
@@ -72,7 +87,7 @@ footer.foot{max-width:64rem;margin:2.5rem auto 2rem;padding:0 1.25rem;display:fl
 // The header on every page: the company logo, then the section the page belongs to, drawn the same way (its icon and its name),
 // and on the right who is signed in, which opens a small menu. The menu is a <details>, so it needs no script.
 // user: the signed-in session ({ me, csrf }), or null. section: true on Quarkboard's pages.
-// signin: where the Sign in button goes when nobody is signed in; "" for no button.
+// signin: the address that starts a website sign-in, for the Sign in button and its box when nobody is signed in; "" for neither.
 export function siteHeader({ user = null, section = false, signin = "" } = {}) {
   const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
   const nav = user
@@ -80,7 +95,13 @@ export function siteHeader({ user = null, section = false, signin = "" } = {}) {
 <div class="menu"><a href="/account">Account</a>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button>Sign out</button></form></div></details>`
     : signin
-      ? `<a class="signin" href="${esc(signin)}">Sign in</a>`
+      ? // A button that opens the sign-in box over the page. It is a popover, so it needs no script,
+        // and it closes on Escape or a click outside it.
+        `<button class="signin" popovertarget="${SIGNIN_BOX}">Sign in</button>
+<div class="signin-box" id="${SIGNIN_BOX}" popover><button class="x" popovertarget="${SIGNIN_BOX}" popovertargetaction="hide" aria-label="Close">×</button>
+<img src="/assets/favicon.svg" width="52" height="52" alt=""><p class="t">Sign in to Quantum Levers</p>
+<p class="d">One account for Quarkboard and your agents. If you are new, this creates your account.</p>
+${googleButton(`${signin}${signin.includes("?") ? "&" : "?"}with=google`)}</div>`
       : "";
   return `<header class="top"><div class="in"><a class="logo" href="/">${QL_MARK}${QL_WORDS}</a>${section ? `<span class="sep" aria-hidden="true"></span><a class="section" href="${QB}"><img src="/assets/qb-favicon.svg" width="36" height="36" alt="">${QB_WORDS}</a>` : ""}${nav ? `<nav aria-label="Account">${nav}</nav>` : ""}</div></header>`;
 }
@@ -297,11 +318,35 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
   const hooks = { webSignedIn: (_person, res, _next) => res.redirect(302, "/") };
 
   // Starts a sign-in to the website itself. ?to=quarkboard lands there afterwards; otherwise the front page.
+  // ?with=google skips our own sign-in page and goes straight to Google: the site's sign-in box has already asked.
   router.get("/signin/web", async (req, res) => {
     const tx = rand();
     await txs.insertOne({ _id: tx, web: true, next: req.query.to === "quarkboard" ? QB : "/", clientName: "the Quantum Levers website", createdAt: new Date(now()) });
+    if (req.query.with === "google" && google) {
+      await bindBrowser(tx, res);
+      return res.redirect(302, googleUrl(tx));
+    }
     res.redirect(302, `/signin?tx=${tx}`);
   });
+  // Ties a half-finished sign-in to this browser with a cookie, so nobody else can finish it.
+  async function bindBrowser(id, res) {
+    const secret = rand(16);
+    await txs.updateOne({ _id: id }, { $set: { browser: sha(secret) } });
+    res.cookie(COOKIE, secret, { httpOnly: true, sameSite: "lax", secure: publicUrl.startsWith("https:"), maxAge: TX_TTL_S * 1000, path: "/signin" });
+  }
+  // Where Google asks who this is. It hands our sign-in id back as "state".
+  const googleUrl = (id) => {
+    const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    u.search = new URLSearchParams({
+      client_id: google.id,
+      redirect_uri: `${publicUrl}/signin/google/callback`,
+      response_type: "code",
+      scope: "openid email profile",
+      state: id,
+      prompt: "select_account",
+    }).toString();
+    return u.href;
+  };
   const cookieOf = (req) => /(?:^|;\s*)acl_signin=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "";
 
   // Loads a half-finished sign-in and checks it belongs to this browser.
@@ -313,9 +358,7 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
       return null;
     }
     if (bind) {
-      const secret = rand(16);
-      await txs.updateOne({ _id: id }, { $set: { browser: sha(secret) } });
-      res.cookie(COOKIE, secret, { httpOnly: true, sameSite: "lax", secure: publicUrl.startsWith("https:"), maxAge: TX_TTL_S * 1000, path: "/signin" });
+      await bindBrowser(id, res);
     } else if (!tx.browser || !sameHash(tx.browser, sha(cookieOf(req)))) {
       page(res, 400, "Sign-in problem", "<h1>This sign-in was started in a different browser</h1><p>Go back to your agent and connect again.</p>");
       return null;
@@ -336,7 +379,7 @@ export async function createAuth({ db, core, store, env = process.env, fetch: fe
         : `<h1>Connect ${esc(tx.clientName)} to Quarkboard</h1>
 <p>Sign in so ${esc(tx.clientName)} can read and post in your Quarkboard projects on your behalf. If you are new, this creates your account.</p>`) +
         `
-${google ? `<a class="btn" href="/signin/google?${q}">Continue with Google</a>` : ""}
+${google ? googleButton(`/signin/google?${q}`, "Continue with Google") : ""}
 ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx" value="${esc(tx._id)}">
 <p class="muted">Local test sign-in</p><input name="email" type="email" placeholder="email" required><input name="name" placeholder="name" required>
 <button>Continue (test)</button></form>` : ""}`,
@@ -361,16 +404,7 @@ ${dev ? `<form method="post" action="/signin/dev"><input type="hidden" name="tx"
     router.get("/signin/google", async (req, res) => {
       const tx = await loadTx(req, res);
       if (!tx) return;
-      const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-      u.search = new URLSearchParams({
-        client_id: google.id,
-        redirect_uri: callback,
-        response_type: "code",
-        scope: "openid email profile",
-        state: tx._id,
-        prompt: "select_account",
-      }).toString();
-      res.redirect(302, u.href);
+      res.redirect(302, googleUrl(tx._id));
     });
 
     router.get("/signin/google/callback", async (req, res) => {

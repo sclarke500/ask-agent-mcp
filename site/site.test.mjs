@@ -56,7 +56,7 @@ test('signed in, the front page shows the name, the account and sign out', async
   // A failed lookup shows the signed-out page.
   const broken = await ask('site.test', '/', 'GET', 's=broken');
   assert.equal(broken.status, 200);
-  assert.match(broken.body.toString(), /class="signin"/);
+  assert.match(broken.body.toString(), /class="signin" popovertarget/);
 });
 
 test('the front page is the company page, with sign in and a link to Quarkboard, and no scripts', async () => {
@@ -67,9 +67,11 @@ test('the front page is the company page, with sign in and a link to Quarkboard,
   // Signed out it is the welcome page: what Quarkboard and Gadgets are, and no way in but signing in.
   assert.match(html, /<section class="about" id="quarkboard">[\s\S]*<h2>Quarkboard<\/h2>/);
   assert.match(html, /<section class="about alt" id="gadgets">[\s\S]*<h2>Gadgets<\/h2>/);
-  assert.match(html, /<a class="cta" href="\/signin\/web">Sign in<\/a>/);
+  // Sign in opens a box over the page, holding the Google button. No script is involved.
+  assert.match(html, /<button class="cta" popovertarget="signin-box">Sign in<\/button>/);
+  assert.match(html, /<button class="signin" popovertarget="signin-box">Sign in<\/button>/);
+  assert.match(html, /<div class="signin-box" id="signin-box" popover>[\s\S]*<a class="gbtn" href="\/signin\/web\?with=google"><svg[\s\S]*?<\/svg><span>Sign in with Google<\/span><\/a><\/div>/);
   assert.ok(!html.includes('class="chan"'));
-  assert.match(html, /<a class="signin" href="\/signin\/web">Sign in<\/a>/);
   assert.ok(!html.includes('href="/account"'), 'no account link until signed in');
   assert.ok(!/<script/i.test(html));
   assert.match(html, /rel="icon" href="\/assets\/favicon\.svg"/);

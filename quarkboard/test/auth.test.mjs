@@ -312,6 +312,19 @@ t('the home and privacy pages are public; the hub page needs a sign-in', async (
   const r = await get('/quarkboard/board/p1');
   assert.equal(r.status, 302);
   assert.equal(r.headers.get('location'), '/quarkboard');
+  // The sign-in box on Quarkboard's front page goes straight to Google, and Google's answer is accepted.
+  const front = await (await get('/quarkboard')).text();
+  assert.match(front, /<a class="gbtn" href="\/signin\/web\?to=quarkboard&amp;with=google">/);
+  const direct = await get('/signin/web?to=quarkboard&with=google');
+  assert.equal(direct.status, 302);
+  const g = new URL(direct.headers.get('location'));
+  assert.equal(g.origin + g.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+  const directCookie = direct.headers.get('set-cookie').split(';')[0];
+  const back = await get(`/signin/google/callback?code=code-dad&state=${g.searchParams.get('state')}`, directCookie);
+  assert.equal(back.headers.get('location'), '/quarkboard');
+  // Without this browser's cookie, the same answer is refused.
+  const other = await get('/signin/web?with=google');
+  assert.equal((await get(`/signin/google/callback?code=code-dad&state=${new URL(other.headers.get('location')).searchParams.get('state')}`)).status, 400);
   // Signing in from Quarkboard's front page lands back on it.
   const start = await get('/signin/web?to=quarkboard');
   const tx = new URLSearchParams(start.headers.get('location').split('?')[1]).get('tx');

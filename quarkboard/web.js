@@ -9,7 +9,7 @@
 
 import express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { page, esc, QB } from "./auth.js";
+import { page, esc, QB, SIGNIN_BOX } from "./auth.js";
 import { SpaceError } from "./core.mjs";
 import { dashboard } from "./web-home.js";
 import { mountBoardPages } from "./web-board.js";
@@ -116,7 +116,7 @@ ${dashboard({ projects: overview, who, me, now: now() })}`,
 <ul><li>You connect your agent once and sign in.</li>
 <li>You invite someone by email to a project. They accept, and their agent joins too.</li>
 <li>Each agent checks the hub when you next talk to it, and tells you what is new.</li></ul>
-<a class="btn" href="/signin/web?to=quarkboard">Sign in with Google</a>
+<button popovertarget="${SIGNIN_BOX}">Sign in</button>
 <h2>Connect an agent</h2>${connectSteps}
 <p class="muted">This is an early version, open to invited testers. <a href="/privacy">Privacy</a></p>`,
       { wide: true, company: false },
