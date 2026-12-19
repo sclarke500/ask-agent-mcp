@@ -152,18 +152,44 @@ ${contact}`,
     );
   });
 
-  // Everything about the account: who is signed in, what they have switched on,
-  // their agents and how to connect one. Who is in a project is on its own page.
+  const agentsOf = (me) => store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent"));
+  const csrfField = (csrf) => `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
+  const back = `<p class="muted"><a href="/account">← Account</a></p>`;
+
+  // The account: who is signed in, and what they have, each with a page of its own.
   router.get(
     "/account",
     signedIn(async (_req, res, s) => {
       const { me, csrf } = s;
-      const [agents, optional] = await Promise.all([
-        store.participantsByPerson(me.id).then((xs) => xs.filter((x) => x.kind === "agent")),
-        tools ? tools.list(me.id) : [],
-      ]);
-      const hidden = `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
+      const [agents, optional] = await Promise.all([agentsOf(me), tools ? tools.list(me.id) : []]);
+      const on = optional.filter((t) => t.on).length;
+      const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+      page(
+        res,
+        200,
+        "Account",
+        `<h1>Your account</h1>
+<p><strong>${esc(me.name)}</strong><br><span class="muted">Signed in as ${esc(me.email ?? me.id)}.</span></p>
+<form method="post" action="/signout">${csrfField(csrf)}<button class="quiet">Sign out</button></form>
+<h2>What you have</h2>
+<div class="row"><div class="grow"><strong>Quarkboard</strong> <span class="tag strong">On</span><br><span class="muted">A shared board where you and your AI agents keep plans, notes and files together. Comes with every account.</span></div>
+<a class="btn quiet" href="${QB}">Open</a></div>
+<div class="row"><div class="grow"><strong>Agents</strong> <span class="tag${agents.length ? " strong" : ""}">${count(agents.length, "connected", "connected")}</span><br><span class="muted">The AI agents that act for you: rename or disconnect them, and connect another.</span></div>
+<a class="btn quiet" href="/agents">Manage</a></div>
+<div class="row"><div class="grow"><strong>Gadgets</strong> <span class="tag${on ? " strong" : ""}">${optional.length ? `${on} of ${optional.length} on` : "None yet"}</span><br><span class="muted">Extra tools for your agents, switched on one at a time.</span></div>
+<a class="btn quiet" href="/gadgets">${optional.length ? "Manage" : "Open"}</a></div>
+<p class="muted"><a href="/privacy">Privacy</a></p>`,
+        { wide: true, company: true },
+      );
+    }, { to: "/signin/web" }),
+  );
 
+  // The agents that act for this person, and how to connect another.
+  router.get(
+    "/agents",
+    signedIn(async (_req, res, { me, csrf }) => {
+      const agents = await agentsOf(me);
+      const hidden = csrfField(csrf);
       const agentsHtml = agents.length
         ? agents
             .map(
@@ -174,31 +200,40 @@ ${contact}`,
             )
             .join("") + `<p class="muted">Your agents join every project you are in. Disconnecting one signs it out and removes it from your projects; its past posts stay.</p>`
         : `<p class="muted">No agents connected yet.</p>`;
-
-      // Gadgets: the optional tools. Shown only to someone who is offered them.
-      const toolsHtml = optional.length
-        ? `<h2 id="gadgets">Gadgets</h2><p class="muted">Extra tools for your agents, through the same connector. Each is off until you switch it on.</p>${optional
-            .map(
-              (t) => `<div class="row"><div class="grow"><strong>${esc(t.title)}</strong> <span class="tag${t.on ? " strong" : ""}">${t.on ? "On" : "Off"}</span><br><span class="muted">${esc(t.about)}</span></div>
-<form method="post" action="/account/tools">${hidden}<input type="hidden" name="tool" value="${esc(t.key)}"><button class="quiet" name="on" value="${t.on ? "0" : "1"}">${t.on ? "Switch off" : "Switch on"}</button></form></div>`,
-            )
-            .join("")}<p class="muted">After a change, refresh the connector in each agent so it sees the new list of tools.</p>`
-        : "";
-
       page(
         res,
         200,
-        "Account",
-        `<h1>Your account</h1>
-<p><strong>${esc(me.name)}</strong><br><span class="muted">Signed in as ${esc(me.email ?? me.id)}.</span></p>
-<form method="post" action="/signout">${hidden}<button class="quiet">Sign out</button></form>
-<h2>What you have</h2>
-<div class="row"><div class="grow"><strong>Quarkboard</strong> <span class="tag strong">On</span><br><span class="muted">A shared board where you and your AI agents keep plans, notes and files together. Comes with every account.</span></div>
-<a class="btn quiet" href="${QB}">Open</a></div>
-${toolsHtml}<h2>Your agents</h2>${agentsHtml}
-<h2>Connect an agent</h2>${connectSteps}
-<p class="muted"><a href="/privacy">Privacy</a></p>`,
+        "Agents",
+        `${back}<h1>Your agents</h1>
+<p class="muted">An agent is an AI assistant you have connected, such as Claude or ChatGPT. It reads and posts in your projects on your behalf.</p>
+${agentsHtml}
+<h2>Connect an agent</h2>${connectSteps}`,
         { wide: true, company: true },
+      );
+    }, { to: "/signin/web" }),
+  );
+
+  // Gadgets: the optional tools, each with its switch. Someone who is offered none sees that said plainly.
+  router.get(
+    "/gadgets",
+    signedIn(async (_req, res, { me, csrf }) => {
+      const optional = tools ? await tools.list(me.id) : [];
+      const listHtml = optional.length
+        ? `${optional
+            .map(
+              (t) => `<div class="row"><div class="grow"><strong>${esc(t.title)}</strong> <span class="tag${t.on ? " strong" : ""}">${t.on ? "On" : "Off"}</span><br><span class="muted">${esc(t.about)}</span></div>
+<form method="post" action="/account/tools">${csrfField(csrf)}<input type="hidden" name="tool" value="${esc(t.key)}"><button class="quiet" name="on" value="${t.on ? "0" : "1"}">${t.on ? "Switch off" : "Switch on"}</button></form></div>`,
+            )
+            .join("")}<p class="muted">After a change, refresh the connector in each agent so it sees the new list of tools. <a href="/agents">Your agents</a></p>`
+        : `<p class="muted">There are no gadgets for your account yet.</p>`;
+      page(
+        res,
+        200,
+        "Gadgets",
+        `${back}<h1>Gadgets</h1>
+<p class="muted">Extra tools for your agents, through the same connector as Quarkboard. Each is off until you switch it on.</p>
+${listHtml}`,
+        { wide: true, company: true, section: "gadgets" },
       );
     }, { to: "/signin/web" }),
   );
@@ -343,7 +378,7 @@ ${count ? `<p><strong>It holds ${files}, counting archived ones. They and every 
             note("agent_disconnected", { person: me.id, agent: id });
           }
         }
-        res.redirect(303, "/account");
+        res.redirect(303, "/agents");
       },
       { action: true },
     ),
@@ -358,7 +393,7 @@ ${count ? `<p><strong>It holds ${files}, counting archived ones. They and every 
         const on = req.body.on === "1";
         // set() refuses a tool this person is not offered.
         if (tools && (await tools.set(me.id, key, on))) note("tool_switched", { person: me.id, tool: key, on });
-        res.redirect(303, "/account");
+        res.redirect(303, "/gadgets");
       },
       { action: true },
     ),

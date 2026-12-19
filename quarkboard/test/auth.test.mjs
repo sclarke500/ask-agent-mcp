@@ -300,6 +300,8 @@ async function webSignIn(googleCode) {
 }
 const home = async (session) => (await get('/quarkboard', session)).text();
 const settings = async (session) => (await get('/account', session)).text();
+const agentsPage = async (session) => (await get('/agents', session)).text();
+const gadgetsPage = async (session) => (await get('/gadgets', session)).text();
 const csrfOf = (html) => /name="csrf" value="([^"]+)"/.exec(html)[1];
 
 t('the home and privacy pages are public; the hub page needs a sign-in', async () => {
@@ -454,9 +456,15 @@ t('members see who is invited and can cancel; the last person leaving must confi
 t('a person can rename and disconnect their own agents, and nobody else\'s', async () => {
   const chatgpt = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
   const steve = await webSignIn('code-steve');
-  let html = await settings(steve);
+  let html = await agentsPage(steve);
   assert.match(html, /steve-chatgpt/);
-  assert.ok(!(await home(steve)).includes('steve-chatgpt'), 'agents are on the settings page');
+  assert.match(html, /<h2>Connect an agent<\/h2>/);
+  assert.ok(!(await home(steve)).includes('steve-chatgpt'), 'agents are on their own page');
+  // The account page only counts them and links there.
+  const account = await settings(steve);
+  assert.ok(!account.includes('steve-chatgpt'));
+  assert.match(account, /<strong>Agents<\/strong> <span class="tag strong">\d+ connected<\/span>.*<a class="btn quiet" href="\/agents">Manage<\/a>/s);
+  assert.equal((await get('/agents')).headers.get('location'), '/signin/web');
 
   await postForm('/account/agents', { agent: 'steve-chatgpt', action: 'rename', name: '  Grok   Bot ', csrf: csrfOf(html) }, steve);
   assert.equal((await tool(chatgpt, 'whoami')).name, 'Grok Bot');
@@ -477,7 +485,7 @@ t('a person can rename and disconnect their own agents, and nobody else\'s', asy
   await postForm('/account/agents', { agent: 'steve-chatgpt', action: 'disconnect', csrf: csrfOf(html) }, steve);
   assert.deepEqual(await tool(again, 'whoami'), { http: 401 });
   assert.ok((await tool(claude, 'list_projects')).projects.every((p) => !p.members.some((m) => m.id === 'steve-chatgpt')));
-  assert.ok(!(await settings(steve)).includes('steve-chatgpt'));
+  assert.ok(!(await agentsPage(steve)).includes('steve-chatgpt'));
 
   // Connecting it again brings it back into the person's projects.
   const back = (await connect('ChatGPT', 'code-steve')).tokens.access_token;
@@ -756,10 +764,13 @@ t('optional tools are off until their owner switches them on, and then reach tha
   assert.ok(!OPTIONAL.some((n) => before.includes(n)));
 
   const steve = await webSignIn('code-steve');
-  let html = await settings(steve);
-  assert.match(html, /Quarkboard<\/strong> <span class="tag strong">On/);
-  assert.match(html, /<h2 id="gadgets">Gadgets<\/h2>/);
+  assert.match(await settings(steve), /Quarkboard<\/strong> <span class="tag strong">On.*<strong>Gadgets<\/strong> <span class="tag">0 of 2 on<\/span>.*href="\/gadgets">Manage/s);
+  let html = await gadgetsPage(steve);
+  assert.match(html, /<h1>Gadgets<\/h1>/);
+  // The Gadgets page carries its own name beside the logo.
+  assert.match(html, /<a class="section" href="\/gadgets"><img class="tile" src="\/assets\/gadgets\.jpg"/);
   assert.match(html, /Ask another model<\/strong> <span class="tag">Off/);
+  assert.equal((await get('/gadgets')).headers.get('location'), '/signin/web');
 
   // Without the page's token the switch does nothing.
   assert.equal((await postForm('/account/tools', { tool: 'quotes', on: '1' }, steve)).status, 403);
@@ -767,12 +778,14 @@ t('optional tools are off until their owner switches them on, and then reach tha
 
   const on = await postForm('/account/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, steve);
   assert.equal(on.status, 303);
+  assert.equal(on.headers.get('location'), '/gadgets');
   let names = await toolNames(token);
   assert.ok(names.includes('get_quotes'));
   assert.ok(!names.includes('ask_model'));
   assert.equal(names.length, before.length + 1);
-  html = await settings(steve);
+  html = await gadgetsPage(steve);
   assert.match(html, /Market quotes<\/strong> <span class="tag strong">On/);
+  assert.match(await settings(steve), /<strong>Gadgets<\/strong> <span class="tag strong">1 of 2 on/);
 
   await postForm('/account/tools', { csrf: csrfOf(html), tool: 'ask_agent', on: '1' }, steve);
   names = await toolNames(token);
@@ -791,9 +804,10 @@ t('optional tools are off until their owner switches them on, and then reach tha
 
 t('someone who is not the tools\' owner is never offered them', async () => {
   const dad = await webSignIn('code-dad');
-  const html = await settings(dad);
-  assert.ok(!/id="gadgets"/.test(html));
-  assert.match(html, /Quarkboard<\/strong> <span class="tag strong">On/);
+  const html = await gadgetsPage(dad);
+  assert.match(html, /There are no gadgets for your account yet/);
+  assert.ok(!html.includes('/account/tools'));
+  assert.match(await settings(dad), /Quarkboard<\/strong> <span class="tag strong">On.*<strong>Gadgets<\/strong> <span class="tag">None yet/s);
   assert.equal((await postForm('/account/tools', { csrf: csrfOf(html), tool: 'quotes', on: '1' }, dad)).status, 303);
   assert.equal(await db.collection('tool_switches').countDocuments({ _id: 'dad' }), 0);
   // Even a switch written straight into the database gives them nothing.

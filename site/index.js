@@ -125,7 +125,7 @@ ${logo}
 <p class="line">Small machines for moving large things.</p></section>
 <section><p class="kicker">On the bench</p><ul class="chans">
 <li><a class="chan" href="${QB}">${qbPic}<div>${qbName}<p>Your projects, with their cards, decisions and files.</p></div><span class="go" aria-hidden="true">→</span></a></li>
-<li><a class="chan" href="/account#gadgets">${gadgetPic}<div>${gadgetName}<p>Extra tools for your agents, switched on one at a time.</p></div><span class="go" aria-hidden="true">→</span></a></li></ul></section></main>`;
+<li><a class="chan" href="/gadgets">${gadgetPic}<div>${gadgetName}<p>Extra tools for your agents, switched on one at a time.</p></div><span class="go" aria-hidden="true">→</span></a></li></ul></section></main>`;
 
   // The site header: sign in, or who is signed in with their account and sign out.
   const bar = (user) => siteHeader({ user, signin: "/signin/web" });

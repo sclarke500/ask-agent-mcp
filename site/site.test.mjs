@@ -41,7 +41,7 @@ test('signed in, the front page shows the name, the account and sign out', async
   const r = await ask('site.test', '/', 'GET', 's=ok');
   const html = r.body.toString();
   // The name opens a small menu holding the account and sign out.
-  assert.match(html, /<details class="user"><summary[^>]*><span class="who"[^>]*>A&lt;<\/span><span class="name">Ada &lt;b&gt;<\/span><\/summary>\s*<div class="menu"><a href="\/account">Account<\/a>\s*<form method="post" action="\/signout"><input type="hidden" name="csrf" value="tok123"><button>Sign out<\/button>/);
+  assert.match(html, /<details class="user"><summary[^>]*><span class="who"[^>]*>A&lt;<\/span><span class="name">Ada &lt;b&gt;<\/span><\/summary>\s*<div class="menu"><a href="\/account">Account<\/a><a href="\/agents">Agents<\/a><a href="\/gadgets">Gadgets<\/a>\s*<form method="post" action="\/signout"><input type="hidden" name="csrf" value="tok123"><button>Sign out<\/button>/);
   assert.ok(!/<nav[^>]*>[\s\S]*href="\/quarkboard"[\s\S]*<\/nav>/.test(html), 'no Quarkboard link in the bar');
   // The logo is the colour mark with the name on two rows.
   assert.match(html, /<a class="logo" href="\/"><picture><source srcset="\/assets\/mark-dark\.svg"[^>]*><img src="\/assets\/favicon\.svg"[^>]*><\/picture><svg role="img" aria-label="Quantum Levers"/);
@@ -49,7 +49,7 @@ test('signed in, the front page shows the name, the account and sign out', async
   assert.ok(!html.includes('/signin/web'));
   // Signed in it is the logo beside the ways in, with no explainer.
   assert.match(html, /<a class="chan" href="\/quarkboard">/);
-  assert.match(html, /<a class="chan" href="\/account#gadgets">/);
+  assert.match(html, /<a class="chan" href="\/gadgets">/);
   assert.ok(!html.includes('class="about'));
   assert.equal(r.headers['cache-control'], 'no-store');
   assert.match(r.headers['content-security-policy'], /form-action 'self'/);

@@ -61,7 +61,8 @@ header.top .logo{display:flex;align-items:center;gap:.55rem;color:var(--ink);tex
 header.top .logo img{display:block;width:2.5rem;height:2.5rem}header.top .logo svg{display:block;height:1.9rem;width:auto}
 header.top .sep{width:1px;height:1.75rem;background:var(--edge)}
 header.top .section{display:flex;align-items:center;gap:.5rem;color:var(--ink);text-decoration:none}
-header.top .section img{display:block;width:2.3rem;height:2.3rem}header.top .section svg{display:block;height:.95rem;width:auto}
+header.top .section img{display:block;width:2.3rem;height:2.3rem}header.top .section img.tile{border-radius:8px}
+header.top .section .txt{font-size:1rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}header.top .section svg{display:block;height:.95rem;width:auto}
 header.top nav{margin-left:auto;position:relative;font-size:.92rem}header.top form{margin:0}
 header.top .who{display:inline-block;width:2rem;height:2rem;line-height:2rem;border-radius:50%;background:var(--ink);color:var(--on-ink);text-align:center;font-size:.75rem;font-weight:700;margin:0}
 header.top details.user{margin:0;padding:0;border:0;background:none}
@@ -87,13 +88,13 @@ footer.foot{max-width:64rem;margin:2.5rem auto 2rem;padding:0 1.25rem;display:fl
 
 // The header on every page: the company logo, then the section the page belongs to, drawn the same way (its icon and its name),
 // and on the right who is signed in, which opens a small menu. The menu is a <details>, so it needs no script.
-// user: the signed-in session ({ me, csrf }), or null. section: true on Quarkboard's pages.
+// user: the signed-in session ({ me, csrf }), or null. section: "quarkboard" (or true) on Quarkboard's pages, "gadgets" on the Gadgets page.
 // signin: the address that starts a website sign-in, for the Sign in button and its box when nobody is signed in; "" for neither.
 export function siteHeader({ user = null, section = false, signin = "" } = {}) {
   const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");
   const nav = user
     ? `<details class="user"><summary aria-label="Your account: ${esc(user.me.name)}"><span class="who" aria-hidden="true">${esc(initials(user.me.name))}</span><span class="name">${esc(user.me.name)}</span></summary>
-<div class="menu"><a href="/account">Account</a>
+<div class="menu"><a href="/account">Account</a><a href="/agents">Agents</a><a href="/gadgets">Gadgets</a>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="${esc(user.csrf)}"><button>Sign out</button></form></div></details>`
     : signin
       ? // A button that opens the sign-in box over the page. It is a popover, so it needs no script,
@@ -104,7 +105,14 @@ export function siteHeader({ user = null, section = false, signin = "" } = {}) {
 <p class="d">One account for Quarkboard and your agents. If you are new, this creates your account.</p>
 ${googleButton(`${signin}${signin.includes("?") ? "&" : "?"}with=google`)}</div>`
       : "";
-  return `<header class="top"><div class="in"><a class="logo" href="/">${QL_MARK}${QL_WORDS}</a>${section ? `<span class="sep" aria-hidden="true"></span><a class="section" href="${QB}"><img src="/assets/qb-favicon.svg" width="36" height="36" alt="">${QB_WORDS}</a>` : ""}${nav ? `<nav aria-label="Account">${nav}</nav>` : ""}</div></header>`;
+  // There is no drawn GADGETS lettering yet, so that name is set in the page's type.
+  const crumb =
+    section === "gadgets"
+      ? `<span class="sep" aria-hidden="true"></span><a class="section" href="/gadgets"><img class="tile" src="/assets/gadgets.jpg" width="36" height="36" alt=""><span class="txt">Gadgets</span></a>`
+      : section
+        ? `<span class="sep" aria-hidden="true"></span><a class="section" href="${QB}"><img src="/assets/qb-favicon.svg" width="36" height="36" alt="">${QB_WORDS}</a>`
+        : "";
+  return `<header class="top"><div class="in"><a class="logo" href="/">${QL_MARK}${QL_WORDS}</a>${crumb}${nav ? `<nav aria-label="Account">${nav}</nav>` : ""}</div></header>`;
 }
 export const siteFooter = (extra = "") => `<footer class="foot"><span>Quantum Levers</span><a href="/privacy">Privacy</a>${extra}</footer>`;
 export const esc = (s) =>
@@ -116,11 +124,12 @@ const isLocal = (url) => ["localhost", "127.0.0.1"].includes(new URL(url).hostna
 // user: the signed-in session ({ me, csrf }), taken from res.locals.user unless given.
 // full: a page-wide layout with no sheet, for the project cards. wide: a wider sheet.
 // css: extra styles for this page alone.
+// section: "gadgets" for the Gadgets page, which is a company page with its own name beside the logo.
 // company: a page of the account or of sign-in, not of Quarkboard. Quarkboard's pages show
 // "Quarkboard" beside the logo. Signed-out pages are company pages unless told otherwise.
-export function page(res, status, title, body, { wide = false, full = false, css = "", company = null, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
+export function page(res, status, title, body, { wide = false, full = false, css = "", company = null, section = null, imagesFrom = null, user = res.locals?.user ?? null } = {}) {
   company ??= !user;
-  const header = siteHeader({ user, section: !company, signin: company ? "" : `/signin/web?to=quarkboard` });
+  const header = siteHeader({ user, section: section ?? !company, signin: company ? "" : `/signin/web?to=quarkboard` });
   res
     .status(status)
     .set({
